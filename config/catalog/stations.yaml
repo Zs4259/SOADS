@@ -1,0 +1,7 @@
+# 站点静态编目（示例数据；坐标为示意，须由组内按实际设备确认）
+stations:
+  - { id: ST-GZ,  name: 广州站,   lat_deg: 23.392, lon_deg: 113.299, alt_m: 15,   region: south-china }
+  - { id: ST-KS,  name: 喀什站,   lat_deg: 39.470, lon_deg: 75.990,  alt_m: 1300, region: northwest-arid }
+  - { id: ST-HRB, name: 哈尔滨站, lat_deg: 45.800, lon_deg: 126.530, alt_m: 150,  region: northeast }
+  - { id: ST-LXA, name: 拉萨站,   lat_deg: 29.650, lon_deg: 91.100,  alt_m: 3650, region: plateau }
+  - { id: ST-SY,  name: 三亚站,   lat_deg: 18.250, lon_deg: 109.510, alt_m: 10,   region: tropical }

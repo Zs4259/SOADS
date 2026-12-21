@@ -1,0 +1,15 @@
+# 天线静态编目（示例数据，共 12 面：7 面 Ka 信关 + 5 面 S 测控）
+# engineering_limits 为示例结构，具体数值须按设备手册确认后写入，不能当真实阈值。
+antennas:
+  - { id: ANT-GZ-KA-01,  station_id: ST-GZ, band: ka, role: gateway, diameter_m: 7.3, engineering_limits: { wind_gust_ms: { watch: 15, warning: 18, critical: 22 }, rain_margin_db: 6.0 } }
+  - { id: ANT-GZ-KA-02,  station_id: ST-GZ, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-GZ-S-01,   station_id: ST-GZ, band: s,  role: ttc,     diameter_m: 5.0 }
+  - { id: ANT-KS-KA-01,  station_id: ST-KS, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-KS-KA-02,  station_id: ST-KS, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-KS-S-01,   station_id: ST-KS, band: s,  role: ttc,     diameter_m: 5.0 }
+  - { id: ANT-HRB-KA-01, station_id: ST-HRB, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-HRB-S-01,  station_id: ST-HRB, band: s,  role: ttc,     diameter_m: 5.0 }
+  - { id: ANT-LXA-KA-01, station_id: ST-LXA, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-LXA-S-01,  station_id: ST-LXA, band: s,  role: ttc,     diameter_m: 5.0 }
+  - { id: ANT-SY-KA-01,  station_id: ST-SY, band: ka, role: gateway, diameter_m: 7.3 }
+  - { id: ANT-SY-S-01,   station_id: ST-SY, band: s,  role: ttc,     diameter_m: 5.0 }

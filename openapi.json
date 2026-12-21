@@ -1,0 +1,2220 @@
+{
+  "components": {
+    "schemas": {
+      "Alert": {
+        "properties": {
+          "deep_link": {
+            "minLength": 1,
+            "title": "Deep Link",
+            "type": "string"
+          },
+          "description": {
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "module_id": {
+            "minLength": 1,
+            "title": "Module Id",
+            "type": "string"
+          },
+          "raised_at_utc": {
+            "title": "Raised At Utc",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "valid_from_utc": {
+            "title": "Valid From Utc",
+            "type": "string"
+          },
+          "valid_to_utc": {
+            "title": "Valid To Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "module_id",
+          "severity",
+          "title",
+          "description",
+          "raised_at_utc",
+          "valid_from_utc",
+          "valid_to_utc",
+          "deep_link"
+        ],
+        "title": "Alert",
+        "type": "object"
+      },
+      "AlertCounts": {
+        "properties": {
+          "critical": {
+            "default": 0,
+            "title": "Critical",
+            "type": "integer"
+          },
+          "info": {
+            "default": 0,
+            "title": "Info",
+            "type": "integer"
+          },
+          "warning": {
+            "default": 0,
+            "title": "Warning",
+            "type": "integer"
+          },
+          "watch": {
+            "default": 0,
+            "title": "Watch",
+            "type": "integer"
+          }
+        },
+        "title": "AlertCounts",
+        "type": "object"
+      },
+      "AlertsResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AlertCounts"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "generated_at_utc",
+          "as_of_utc",
+          "counts"
+        ],
+        "title": "AlertsResponse",
+        "type": "object"
+      },
+      "Antenna": {
+        "additionalProperties": false,
+        "properties": {
+          "band": {
+            "enum": [
+              "ka",
+              "s",
+              "x",
+              "other"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "diameter_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter M"
+          },
+          "engineering_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engineering Limits"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "station_id": {
+            "minLength": 1,
+            "title": "Station Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "band",
+          "role"
+        ],
+        "title": "Antenna",
+        "type": "object"
+      },
+      "AppInfo": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "AppInfo",
+        "type": "object"
+      },
+      "ArtifactEnvelope": {
+        "properties": {
+          "as_of_utc": {
+            "format": "date-time",
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "data": {
+            "title": "Data"
+          },
+          "generated_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Generated At Utc"
+          },
+          "module_id": {
+            "minLength": 1,
+            "title": "Module Id",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module_id",
+          "name",
+          "title",
+          "as_of_utc"
+        ],
+        "title": "ArtifactEnvelope",
+        "type": "object"
+      },
+      "AssistantCapabilities": {
+        "properties": {
+          "brief_available": {
+            "default": true,
+            "title": "Brief Available",
+            "type": "boolean"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "llm_configured": {
+            "default": false,
+            "title": "Llm Configured",
+            "type": "boolean"
+          },
+          "suggested_prompts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggested Prompts",
+            "type": "array"
+          }
+        },
+        "title": "AssistantCapabilities",
+        "type": "object"
+      },
+      "BriefResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "mode": {
+            "const": "rules",
+            "default": "rules",
+            "title": "Mode",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "markdown",
+          "generated_at_utc",
+          "as_of_utc"
+        ],
+        "title": "BriefResponse",
+        "type": "object"
+      },
+      "Catalog": {
+        "properties": {
+          "antennas": {
+            "items": {
+              "$ref": "#/components/schemas/Antenna"
+            },
+            "title": "Antennas",
+            "type": "array"
+          },
+          "satellites": {
+            "items": {
+              "$ref": "#/components/schemas/Satellite"
+            },
+            "title": "Satellites",
+            "type": "array"
+          },
+          "stations": {
+            "items": {
+              "$ref": "#/components/schemas/Station"
+            },
+            "title": "Stations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stations",
+          "antennas",
+          "satellites"
+        ],
+        "title": "Catalog",
+        "type": "object"
+      },
+      "ChartAnnotation": {
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time_utc",
+          "label"
+        ],
+        "title": "ChartAnnotation",
+        "type": "object"
+      },
+      "ChartPoint": {
+        "properties": {
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "time_utc"
+        ],
+        "title": "ChartPoint",
+        "type": "object"
+      },
+      "ChartSeries": {
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ChartPoint"
+            },
+            "maxItems": 2000,
+            "title": "Points",
+            "type": "array"
+          },
+          "type": {
+            "default": "line",
+            "enum": [
+              "line",
+              "bar",
+              "area"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ChartSeries",
+        "type": "object"
+      },
+      "ChartSpec": {
+        "properties": {
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/ChartAnnotation"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "chart_id": {
+            "minLength": 1,
+            "title": "Chart Id",
+            "type": "string"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/ChartSeries"
+            },
+            "maxItems": 8,
+            "title": "Series",
+            "type": "array"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "thresholds": {
+            "items": {
+              "$ref": "#/components/schemas/ChartThreshold"
+            },
+            "title": "Thresholds",
+            "type": "array"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "y_axis": {
+            "$ref": "#/components/schemas/YAxis"
+          }
+        },
+        "required": [
+          "chart_id",
+          "title",
+          "y_axis"
+        ],
+        "title": "ChartSpec",
+        "type": "object"
+      },
+      "ChartThreshold": {
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ChartThreshold",
+        "type": "object"
+      },
+      "ChatRequest": {
+        "properties": {
+          "question": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "ChatRequest",
+        "type": "object"
+      },
+      "ChatResponse": {
+        "properties": {
+          "answer_markdown": {
+            "title": "Answer Markdown",
+            "type": "string"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "context_modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Context Modules",
+            "type": "array"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "mode": {
+            "const": "llm",
+            "default": "llm",
+            "title": "Mode",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer_markdown",
+          "generated_at_utc",
+          "as_of_utc"
+        ],
+        "title": "ChatResponse",
+        "type": "object"
+      },
+      "EntityRef": {
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "station",
+              "antenna",
+              "satellite",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "EntityRef",
+        "type": "object"
+      },
+      "Features": {
+        "properties": {
+          "assistant": {
+            "default": true,
+            "title": "Assistant",
+            "type": "boolean"
+          }
+        },
+        "title": "Features",
+        "type": "object"
+      },
+      "FieldError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg"
+        ],
+        "title": "FieldError",
+        "type": "object"
+      },
+      "Finding": {
+        "properties": {
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Finding",
+        "type": "object"
+      },
+      "GanttLane": {
+        "properties": {
+          "band": {
+            "default": "other",
+            "enum": [
+              "ka",
+              "s",
+              "x",
+              "other"
+            ],
+            "title": "Band",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Station Id"
+          },
+          "status": {
+            "default": "available",
+            "enum": [
+              "available",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "GanttLane",
+        "type": "object"
+      },
+      "GanttMarker": {
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "event",
+            "enum": [
+              "setup",
+              "maintenance",
+              "event"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "lane_id": {
+            "minLength": 1,
+            "title": "Lane Id",
+            "type": "string"
+          },
+          "time_utc": {
+            "format": "date-time",
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lane_id",
+          "time_utc",
+          "label"
+        ],
+        "title": "GanttMarker",
+        "type": "object"
+      },
+      "GanttSpec": {
+        "properties": {
+          "gantt_id": {
+            "minLength": 1,
+            "title": "Gantt Id",
+            "type": "string"
+          },
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/GanttLane"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/GanttMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subtitle"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/GanttTask"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/TimeWindow"
+          }
+        },
+        "required": [
+          "gantt_id",
+          "title",
+          "window"
+        ],
+        "title": "GanttSpec",
+        "type": "object"
+      },
+      "GanttTask": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Detail"
+          },
+          "end_utc": {
+            "format": "date-time",
+            "title": "End Utc",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "lane_id": {
+            "minLength": 1,
+            "title": "Lane Id",
+            "type": "string"
+          },
+          "satellite_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Satellite Id"
+          },
+          "start_utc": {
+            "format": "date-time",
+            "title": "Start Utc",
+            "type": "string"
+          },
+          "status": {
+            "default": "planned",
+            "enum": [
+              "planned",
+              "conflict",
+              "unassigned"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lane_id",
+          "label",
+          "start_utc",
+          "end_utc"
+        ],
+        "title": "GanttTask",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "KpiItem": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "info",
+                  "watch",
+                  "warning",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "title": "KpiItem",
+        "type": "object"
+      },
+      "MapLegendItem": {
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "label"
+        ],
+        "title": "MapLegendItem",
+        "type": "object"
+      },
+      "MapMarker": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "station",
+            "enum": [
+              "station",
+              "satellite",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "lat_deg": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat Deg",
+            "type": "number"
+          },
+          "lon_deg": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon Deg",
+            "type": "number"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "status_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Label"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "lat_deg",
+          "lon_deg"
+        ],
+        "title": "MapMarker",
+        "type": "object"
+      },
+      "MapSpec": {
+        "properties": {
+          "legend": {
+            "items": {
+              "$ref": "#/components/schemas/MapLegendItem"
+            },
+            "title": "Legend",
+            "type": "array"
+          },
+          "map_id": {
+            "minLength": 1,
+            "title": "Map Id",
+            "type": "string"
+          },
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/MapMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "map_id",
+          "title"
+        ],
+        "title": "MapSpec",
+        "type": "object"
+      },
+      "ModuleFailure": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "reason"
+        ],
+        "title": "ModuleFailure",
+        "type": "object"
+      },
+      "ModuleStatusItem": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
+          },
+          "module_id": {
+            "title": "Module Id",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module_id",
+          "title",
+          "owner",
+          "version",
+          "status",
+          "capabilities"
+        ],
+        "title": "ModuleStatusItem",
+        "type": "object"
+      },
+      "OverviewModule": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "module_id": {
+            "title": "Module Id",
+            "type": "string"
+          },
+          "module_title": {
+            "title": "Module Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SituationSummary"
+          }
+        },
+        "required": [
+          "module_id",
+          "module_title",
+          "status",
+          "summary"
+        ],
+        "title": "OverviewModule",
+        "type": "object"
+      },
+      "OverviewResponse": {
+        "properties": {
+          "alert_counts": {
+            "$ref": "#/components/schemas/AlertCounts"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewModule"
+            },
+            "title": "Modules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "modules",
+          "alerts",
+          "alert_counts"
+        ],
+        "title": "OverviewResponse",
+        "type": "object"
+      },
+      "PlatformStatus": {
+        "properties": {
+          "api_version": {
+            "default": "v1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleFailure"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleStatusItem"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "generated_at_utc",
+          "demo_mode",
+          "modules",
+          "failures"
+        ],
+        "title": "PlatformStatus",
+        "type": "object"
+      },
+      "ProblemDetails": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "field_errors": {
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "title": "Field Errors",
+            "type": "array"
+          },
+          "retryable": {
+            "default": false,
+            "title": "Retryable",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trace_id": {
+            "title": "Trace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "status",
+          "detail",
+          "trace_id"
+        ],
+        "title": "ProblemDetails",
+        "type": "object"
+      },
+      "PublicConfig": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/AppInfo"
+          },
+          "default_module": {
+            "title": "Default Module",
+            "type": "string"
+          },
+          "demo_as_of_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Demo As Of Utc"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "features": {
+            "$ref": "#/components/schemas/Features"
+          },
+          "modules_enabled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modules Enabled",
+            "type": "array"
+          },
+          "refresh_seconds": {
+            "title": "Refresh Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app",
+          "demo_mode",
+          "refresh_seconds",
+          "default_module",
+          "modules_enabled",
+          "features"
+        ],
+        "title": "PublicConfig",
+        "type": "object"
+      },
+      "Recommendation": {
+        "properties": {
+          "priority": {
+            "default": "medium",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/EntityRef"
+            },
+            "title": "Refs",
+            "type": "array"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "Recommendation",
+        "type": "object"
+      },
+      "Satellite": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "minimum": 0.0,
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "regime": {
+            "default": "leo",
+            "title": "Regime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "norad_id"
+        ],
+        "title": "Satellite",
+        "type": "object"
+      },
+      "SituationSummary": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "maxItems": 5,
+            "title": "Findings",
+            "type": "array"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "headline": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Headline",
+            "type": "string"
+          },
+          "headline_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Headline Severity",
+            "type": "string"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/KpiItem"
+            },
+            "maxItems": 6,
+            "title": "Kpis",
+            "type": "array"
+          },
+          "module_id": {
+            "title": "Module Id",
+            "type": "string"
+          },
+          "module_title": {
+            "title": "Module Title",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/Recommendation"
+            },
+            "maxItems": 5,
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "module_id",
+          "module_title",
+          "status",
+          "generated_at_utc",
+          "as_of_utc",
+          "headline"
+        ],
+        "title": "SituationSummary",
+        "type": "object"
+      },
+      "SourceRef": {
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "updated_at_utc": {
+            "title": "Updated At Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at_utc"
+        ],
+        "title": "SourceRef",
+        "type": "object"
+      },
+      "Station": {
+        "additionalProperties": false,
+        "properties": {
+          "alt_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alt M"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "lat_deg": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat Deg",
+            "type": "number"
+          },
+          "lon_deg": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon Deg",
+            "type": "number"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "lat_deg",
+          "lon_deg"
+        ],
+        "title": "Station",
+        "type": "object"
+      },
+      "TimeWindow": {
+        "properties": {
+          "end_utc": {
+            "title": "End Utc",
+            "type": "string"
+          },
+          "start_utc": {
+            "title": "Start Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_utc",
+          "end_utc"
+        ],
+        "title": "TimeWindow",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "YAxis": {
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "unit": {
+            "default": "",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "YAxis",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "SOADS 运控辅助决策工作台",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/platform/alerts": {
+      "get": {
+        "operationId": "platform_alerts_api_v1_platform_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "module_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Module Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "watch",
+                    "warning",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "有效告警列表与筛选",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/artifacts/{module_id}/{name}": {
+      "get": {
+        "operationId": "platform_artifact_api_v1_platform_artifacts__module_id___name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "module_id",
+            "required": true,
+            "schema": {
+              "title": "Module Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Platform Artifact Api V1 Platform Artifacts  Module Id   Name  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "读取结构化产物",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/assistant/brief": {
+      "post": {
+        "operationId": "assistant_brief_api_v1_platform_assistant_brief_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "规则版中文态势简报",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/assistant/capabilities": {
+      "get": {
+        "operationId": "assistant_capabilities_api_v1_platform_assistant_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantCapabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "助手能力与推荐问题",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/assistant/chat": {
+      "post": {
+        "operationId": "assistant_chat_api_v1_platform_assistant_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "LLM 上下文问答（只读）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/catalog": {
+      "get": {
+        "operationId": "platform_catalog_api_v1_platform_catalog_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "站点/天线/卫星主数据",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/config": {
+      "get": {
+        "operationId": "platform_config_api_v1_platform_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "前端启动公开配置（无密钥）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/overview": {
+      "get": {
+        "operationId": "platform_overview_api_v1_platform_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "首页概览快照",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/status": {
+      "get": {
+        "operationId": "platform_status_api_v1_platform_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "健康检查与模块清单",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/weather/demo-series": {
+      "get": {
+        "operationId": "demo_series_api_v1_weather_demo_series_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Station Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 72,
+              "maximum": 72,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartSpec"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "示例雨衰趋势（示例数据）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/station-status": {
+      "get": {
+        "operationId": "station_status_api_v1_weather_station_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapSpec"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "示例站点状态（示例数据）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    }
+  }
+}

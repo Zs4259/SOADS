@@ -1,0 +1,11 @@
+# 卫星静态编目（示例数据；norad_id=0 为占位，由 B/C 替换为真实编目号）
+satellites:
+  - { id: SAT-001, name: 示例星 01, norad_id: 0, regime: leo }
+  - { id: SAT-002, name: 示例星 02, norad_id: 0, regime: leo }
+  - { id: SAT-003, name: 示例星 03, norad_id: 0, regime: leo }
+  - { id: SAT-004, name: 示例星 04, norad_id: 0, regime: leo }
+  - { id: SAT-005, name: 示例星 05, norad_id: 0, regime: leo }
+  - { id: SAT-006, name: 示例星 06, norad_id: 0, regime: leo }
+  - { id: SAT-007, name: 示例星 07, norad_id: 0, regime: leo }
+  - { id: SAT-008, name: 示例星 08, norad_id: 0, regime: leo }
+  - { id: SAT-009, name: 示例星 09, norad_id: 0, regime: leo }

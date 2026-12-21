@@ -1,0 +1,22 @@
+/* 设计令牌（深色任务控制台，单主题；已按深色底 #111A2B 校验对比度与色觉可分辨性） */
+:root {
+  --bg-base: #0b1220;
+  --bg-surface: #111a2b;
+  --bg-elevated: #17233a;
+  --bg-inset: #0d1728;
+  --border: #24324a;
+  --border-strong: #334966;
+  --chart-grid: #1b2942;
+  --text-primary: #e6edf7;
+  --text-secondary: #9fb0c8;
+  --text-muted: #7c8da6;
+  --accent: #38bdf8;
+  --ok: #22c55e;
+  --neutral: #7c8da6;
+  --level-info: #38bdf8;
+  --level-watch: #fde047;
+  --level-warning: #fb923c;
+  --level-critical: #f43f5e;
+  --radius: 6px;
+  --font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}

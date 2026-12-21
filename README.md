@@ -1,2 +1,185 @@
-# SOADS
-卫星运控辅助决策原型系统
+# SOADS — 卫星运控辅助决策原型系统
+
+统一 Web 运控工作台（React 18 + FastAPI + Ant Design 5 深色 + ECharts 5），三人协同开发：气象态势（A，含公共底座）、多星调度（B）、轨道预警（C）。
+
+- **单一事实源**：`backend/app/contracts/` 的 Pydantic 契约 → 导出 `openapi.json` → `openapi-typescript` 生成 `frontend/src/platform/api/schema.d.ts`。
+- **模块即插即用**：后端 `pkgutil` 自动发现 `backend/app/modules/*` 的 `MODULE`；前端 `import.meta.glob` 自动发现 `frontend/src/modules/*/index.tsx`。接入模块不改底座代码。
+- **时间/单位**：接口时间一律 UTC `YYYY-MM-DDTHH:mm:ssZ`，字段以 `_utc` 结尾；数值字段名带单位后缀；缺失用 `null`；禁止 `NaN`/`Infinity`。
+
+## 开发交接文档
+
+| 文件 | 用途 |
+|---|---|
+| [docs/底座设计规格.md](docs/底座设计规格.md) | **唯一实现规格（v2.0）**：架构、契约、接口、视觉规范、组件清单、模块接入、AI 助手、验收清单、排期 |
+| [docs/AI开发提示词.md](docs/AI开发提示词.md) | 交给 AI 编程工具的分阶段提示词（底座 → 模块 → 助手 → 验收）与常见错误清单 |
+| [AGENTS.md](AGENTS.md) | 仓库级开发规则（`CLAUDE.md` 通过 `@AGENTS.md` 引用） |
+| [docs/modules/weather.md](docs/modules/weather.md) | `weather` 示例模块卡（接口、单位、示例阈值、已知限制） |
+| `frontend/src/assets/geo/world-110m.geojson` | 已预置的离线世界底图（Natural Earth 公共领域数据），供 `MapPanel` 使用，不要删除或改为在线瓦片 |
+
+## 10 分钟跑通
+
+前置：Python ≥ 3.11（推荐 3.12）、Node 20+（推荐 22 LTS）、npm。
+
+### 1. 后端依赖与配置
+
+```powershell
+cd SOADS
+Copy-Item .env.example .env          # 无 LLM Key 也能启动；演示模式配置见下
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1         # 若被策略阻止：直接用 .\.venv\Scripts\python.exe -m ...
+python -m pip install -e ".[dev]"
+```
+
+> Git Bash：`source backend/.venv/Scripts/activate`（或直接用 `backend/.venv/Scripts/python.exe`）。
+
+### 2. 开发模式（前后端分离，无需 CORS）
+
+```powershell
+# 终端 1：后端 8100
+cd backend
+uvicorn app.main:app --reload --port 8100        # 接口文档 http://127.0.0.1:8100/api/docs
+
+# 终端 2：前端 5173（Vite 代理 /api → 127.0.0.1:8100）
+cd frontend
+npm install
+npm run dev                                      # http://127.0.0.1:5173
+```
+
+### 3. 演示模式（离线，无需前期服务/外网）
+
+编辑仓库根 `.env`：
+
+```dotenv
+SATOPS_DEMO_MODE=1
+SATOPS_DEMO_AS_OF_UTC=2026-12-21T01:00:00Z
+```
+
+重启后端。此时：
+
+- 平台时钟固定为 `2026-12-21T01:00:00Z`（`now_utc()` / `nowUtc()`），顶栏显示 **演示数据** 标签与 **演示时钟**；
+- `weather` 示例模块返回确定性 fixture 并标注"示例数据"；
+- 首页、告警中心、`/m/weather`、AI 助手规则版简报均可在断网下演示。
+
+> `SATOPS_DEMO_MODE=1` 而缺少 `SATOPS_DEMO_AS_OF_UTC` 时后端会启动失败并给出清晰提示。
+
+### 4. 单端口演示
+
+```powershell
+cd frontend
+npm run build                                    # 输出 frontend/dist
+cd ..\backend
+uvicorn app.main:app --port 8100                 # 访问 http://127.0.0.1:8100
+```
+
+FastAPI 托管 `frontend/dist`：`/api/*` 走接口，其余路径回退 `index.html`（`/m/schedule/compare` 等深链接刷新不 404）；`/assets/*` 长缓存，`index.html` 不缓存。
+
+> 环境变量优先于 `config/platform.yaml`；改配置后重启后端（不做热加载）。
+
+## 常用命令（仓库根）
+
+| 目的 | 命令 |
+|---|---|
+| 后端测试 | `cd backend && pytest`（或 `backend/.venv/Scripts/python.exe -m pytest`） |
+| 后端开发启动（8100） | `cd backend && uvicorn app.main:app --reload --port 8100` |
+| 前端检查（类型 + 单测） | `cd frontend && npm run check` |
+| 前端构建 | `cd frontend && npm run build` |
+| 导出 OpenAPI（写 `openapi.json`） | `python scripts/export_openapi.py` |
+| 生成前端 TS 类型 | `cd frontend && npm run gen:api` |
+| 模块一致性检查 | `python scripts/check_modules.py` |
+
+契约变更流程：改 `backend/app/contracts/` → `python scripts/export_openapi.py` → `cd frontend && npm run gen:api` → 跑契约测试 → 通知 B/C。
+
+## 配置分层
+
+| 配置类型 | 位置 | 入 Git |
+|---|---|---|
+| 平台配置 | `config/platform.yaml`（模块开关、刷新周期、演示模式默认值、功能开关） | 是 |
+| 模块配置 | `config/modules/<id>.yaml`（阈值、默认窗口） | 是 |
+| 主数据 | `config/catalog/{stations,antennas,satellites}.yaml`（5 站 / 12 天线 / 9 星示例） | 是 |
+| 环境变量 / 密钥 | 仓库根 `.env`（从 `.env.example` 复制；`LLM_*`、`SATOPS_*`、上游地址） | 否 |
+| 运行时数据 | `backend/var/`（`artifacts/<id>/*.json`、`briefs/`） | 否 |
+
+优先级：**环境变量 > `platform.yaml` > 代码默认值**。`GET /api/v1/platform/config` 只输出白名单字段，密钥永不出现。
+
+## 目录说明
+
+```
+SOADS/
+├─ config/                  platform.yaml、catalog/*.yaml、modules/<id>.yaml
+├─ backend/
+│  ├─ app/
+│  │  ├─ main.py            create_app()：装配、静态托管、SPA 回退
+│  │  ├─ core/              config、timeutil、errors、logging、cache、catalog、module、registry、
+│  │  │                     artifacts、alerts、summary、assistant（规则版简报 + LLM 问答）
+│  │  ├─ contracts/         Pydantic 契约：common、summary、alert、visual、catalog、artifact、assistant、platform
+│  │  ├─ platform/          平台路由 /api/v1/platform/* 与快照服务（30 s TTL 缓存）
+│  │  └─ modules/weather/   示例模块（MODULE + router + service + summary + alerts + fixtures/）
+│  ├─ tests/               底座与示例模块测试（注册器、时间、摘要/告警聚合、产物安全、简报、FAQ…）
+│  └─ var/                  运行期产物（gitignore）
+├─ frontend/
+│  └─ src/
+│     ├─ main.tsx           预取 /platform/config 后再渲染 App（失败显示全屏错误 + 重试）
+│     ├─ App.tsx            ConfigProvider(zhCN + 深色令牌) + 路由
+│     ├─ platform/          module.ts / modules.ts、api/（client、queryClient、hooks、schema.d.ts）、
+│     │                     shell/（AppShell、Sidebar、TopBar、PageHeader、ModuleBoundary）、
+│     │                     pages/（Overview、Alerts、PlatformStatus、NotFound）、context/、
+│     │                     ui/（QueryState 等共享组件）、charts/（TimeSeriesChart、GanttChart、MapPanel）、
+│     │                     assistant/（AssistantDrawer）、styles/、utils/
+│     └─ modules/weather/   index.tsx（defineModule）+ pages/WeatherOverview + api.ts
+├─ scripts/                 export_openapi.py、check_modules.py
+├─ docs/                    规格、提示词、模块卡 docs/modules/weather.md
+├─ openapi.json             由 scripts/export_openapi.py 生成（提交）
+└─ .env.example  .gitignore
+```
+
+## 平台 API 一览（详见 `/api/docs`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/platform/config` | 前端启动公开配置（无密钥） |
+| GET | `/api/v1/platform/status` | 版本、模块清单/能力/健康、加载失败 `failures` |
+| GET | `/api/v1/platform/catalog` | 站点 / 天线 / 卫星主数据 |
+| GET | `/api/v1/platform/overview` | 首页概览：模块摘要 + 有效告警 + 四级计数（30 s 缓存，落盘 `var/artifacts/<id>/summary.json`） |
+| GET | `/api/v1/platform/alerts?module_id=&severity=&limit=&offset=` | 有效告警列表与筛选（`counts` 为全局计数） |
+| GET | `/api/v1/platform/artifacts/{module_id}/{name}` | 读取结构化产物（模块/名称白名单，拒绝路径穿越） |
+| GET | `/api/v1/platform/assistant/capabilities` | 助手能力：`brief_available`、`llm_configured`、推荐问题 |
+| POST | `/api/v1/platform/assistant/brief` | 规则版中文态势简报（不依赖 LLM） |
+| POST | `/api/v1/platform/assistant/chat` | LLM 上下文问答（P1；未配置返回 503 `LLM_NOT_CONFIGURED`） |
+
+错误统一为 `application/problem+json`：`{code,title,status,detail,trace_id,retryable,field_errors}`；每个响应带 `X-Request-ID`。
+
+## AI 助手（P0 规则版 + P1 LLM 问答）
+
+- **规则版简报**：固定四段结构（总体态势 / 关键风险 / 建议动作 / 数据说明），只使用快照中已有事实与数字，不调用 LLM；演示模式标题标注"（示例数据）"。
+- **LLM 问答（可选）**：在 `.env` 配置 `LLM_BASE_URL`、`LLM_MODEL`（`LLM_API_KEY` 本地模型可空）、`LLM_TIMEOUT_S`。后端用 `httpx` 直接 POST `{LLM_BASE_URL}/chat/completions`（不引入 openai SDK、不流式、无工具调用），上下文由底座受控组装（各模块摘要 + 有效告警 ≤20 条 + 产物摘要索引，总量约 12000 字符截断），只读、要求引用依据、拒绝写操作。
+- 未配置 LLM 时助手入口保留，输入框禁用并提示"未配置大模型，可使用规则版简报"；超时 / 429 / 5xx 映射为 504 / 502 ProblemDetails（`retryable=true`）。
+
+## 接入新业务模块（B/C）
+
+1. 后端建 `backend/app/modules/<id>/`：`__init__.py` 导出 `MODULE`（`id` 必须等于目录名），`router.py` 挂在 `/api/v1/<id>`，可选 `service.py`、`summary.py`、`alerts.py`、`schemas.py`、`fixtures/`。
+   - 路由中用 `ctx: PlatformContext = Depends(get_context)` 获取平台时钟与配置（`from app.core.deps import get_context`）。
+   - 写产物用 `from app.core.artifacts import artifact_store`；读主数据用 `from app.core.catalog import get_catalog`；错误抛 `AppError`（`from app.core.errors import AppError`）。
+2. 前端建 `frontend/src/modules/<id>/index.tsx`：默认导出 `defineModule({...})`，页面用 `lazy()` 引入；只导入 `@/platform/ui`、`@/platform/charts`、`@/platform/context`、`@/platform/api`。
+3. 新增 `config/modules/<id>.yaml` 与 `docs/modules/<id>.md`。
+4. 重启后端、刷新前端即可；`python scripts/check_modules.py` 校验前后端目录一致；在 `config/platform.yaml` 的 `modules.enabled` 中移除 ID 即可禁用。
+
+示例参考：`backend/app/modules/weather/` 与 `frontend/src/modules/weather/`。
+
+## 当前实现范围
+
+**已完成（P0 底座 + 示例模块）**
+
+- 仓库骨架、配置与主数据、Pydantic 契约（含 OpenAPI 额外契约模型 GanttSpec / ArtifactEnvelope / ProblemDetails）、`openapi.json` 与 `schema.d.ts` 同步。
+- 后端：配置/主数据/平台时钟（演示时钟）、错误 ProblemDetails、request_id 日志、模块注册器（自动发现、隔离、`STRICT_MODULES`、3 s 超时）、摘要/告警聚合、产物存储（路径白名单 + 原子写入）、平台 9 个接口、规则版简报 + LLM 问答。
+- 前端：应用壳（可折叠侧边栏、顶栏 UTC 时钟/刷新/告警徽标/演示标签/AI 入口）、模块自动发现、模块级 Suspense + ErrorBoundary、统一 API 客户端与 hooks、约 18 个共享组件、三个标准图表组件（TimeSeriesChart 单 Y 轴 / GanttChart CSS 时间轴 / MapPanel 离线 ECharts geo）、首页、告警中心、平台状态页、AI 助手抽屉、404。
+- `weather` 示例模块：`/api/v1/weather/demo-series`、`/api/v1/weather/station-status`、摘要、两条示例告警、演示产物 `station_risk`、`/m/weather` 页面（KPI + 地图 + 趋势 + 告警，URL 写回 `station_id` / 时间窗）。
+- 测试：后端 99 项（注册器、时间、摘要/告警聚合、产物安全、配置脱敏、简报/上下文/LLM 假上游、平台 API、SPA 回退、模块约定、脚本）；前端 24 项（time/format、模块发现、QueryState、ApiError、moduleLink）。
+
+**未做 / P1 可裁剪项**
+
+- LLM 问答（P1）已实现并带 fake LLM 测试；平台状态页（P1）已实现。
+- Docker 单容器构建、简报另存 `backend/var/briefs/` 未做（P1 可裁剪项）。
+- `schedule` / `orbit` 模块按分工由 B/C 各自接入，本仓库当前只有 `weather` 示例模块；`modules.enabled` 已预置三者 ID。
+- `weather` 仅为契约演示模块：不含真实雨衰/阵风算法与真实上游接入，非演示模式返回 502 `UPSTREAM_ERROR` 并在摘要中显示不可用。
+- 世界底图经 Vite `?raw` 内联后运行时 `JSON.parse` 并注册 ECharts geo，构建产物提示单 chunk > 500 kB（原型可接受，后续可按需拆包）。

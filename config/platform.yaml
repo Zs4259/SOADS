@@ -1,0 +1,12 @@
+platform:
+  name: "SOADS 运控辅助决策工作台"
+  version: "0.1.0"
+  snapshot_ttl_s: 30
+  refresh_seconds: 30          # 前端概览/告警默认轮询间隔
+  default_module: "weather"
+  demo_mode: false             # 可被环境变量 SATOPS_DEMO_MODE 覆盖
+  demo_as_of_utc: null         # demo_mode=true 时必填，格式 ...Z
+  modules:
+    enabled: ["weather", "schedule", "orbit"]
+  features:
+    assistant: true

@@ -1,0 +1,9 @@
+# 气象态势模块私有配置（示例阈值，非真实运控标准；由模块 A 核对设备手册后调整）
+weather:
+  default_window_hours: 72
+  thresholds:
+    rain_margin_db: 6.0
+    wind_gust_watch_ms: 15.0
+    wind_gust_warning_ms: 18.0
+    wind_gust_critical_ms: 22.0
+  demo_note: "示例阈值与示例数据，非真实预报"
