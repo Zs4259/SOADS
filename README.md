@@ -88,6 +88,7 @@ FastAPI 托管 `frontend/dist`：`/api/*` 走接口，其余路径回退 `index.
 | 导出 OpenAPI（写 `openapi.json`） | `python scripts/export_openapi.py` |
 | 生成前端 TS 类型 | `cd frontend && npm run gen:api` |
 | 模块一致性检查 | `python scripts/check_modules.py` |
+| 一键同步（契约 + 自检 + 提交 + 拉取变基 + 推送） | `backend/.venv/Scripts/python.exe scripts/sync.py "提交说明"`（不传说明用默认文案；github.com DNS 异常时自动换备用 IP） |
 
 契约变更流程：改 `backend/app/contracts/` → `python scripts/export_openapi.py` → `cd frontend && npm run gen:api` → 跑契约测试 → 通知 B/C。
 
