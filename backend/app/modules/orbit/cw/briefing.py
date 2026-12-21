@@ -1,0 +1,47 @@
+"""接近事件 Markdown 简报（纯函数）。"""
+from __future__ import annotations
+
+
+def _fmt(v, nd=2, unit=""):
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        return f"{v:.{nd}f}{unit}"
+    return f"{v}{unit}"
+
+
+def build_event_briefing_md(ev: dict, window: dict, disclaimer: str) -> str:
+    """ev 使用 cw.screening 的原始事件字段；window 含 levels_km/watch_radius_km/start_utc/end_utc/step_seconds。"""
+    p, s = ev["primary"], ev["secondary"]
+    pc = ev.get("pc_demo_foster_2d")
+    pc_txt = f"{pc:.3e}" if isinstance(pc, (int, float)) else "不可用"
+    levels = window.get("levels_km", {})
+    lines = [
+        f"# 接近事件简报 · {ev['event_id']}",
+        "",
+        f"- **告警级别**：{ev['level_label']}（{ev['level']}）",
+        f"- **主星**：{p.get('name')}（NORAD {p['norad']}）" + (f" — {p['label']}" if p.get("label") else ""),
+        f"- **次星**：{s.get('name')}（NORAD {s['norad']}，COSPAR {s.get('object_id') or '—'}，编目组 {s.get('group') or '—'}）",
+        f"- **预计最近接近时刻 TCA（UTC）**：{ev['tca_utc']}（T+{ev['tca_in_hours']:.2f} h）",
+        f"- **最小距离**：{ev['miss_distance_km']:.3f} km（告警阈值 {ev['threshold_km']} km）",
+        f"- **相对速度**：{ev['relative_speed_kms']:.3f} km/s",
+        f"- **TEME 相对位置（主星-次星）**：x={ev['relative_position_teme_km'][0]:.1f} km, "
+        f"y={ev['relative_position_teme_km'][1]:.1f} km, z={ev['relative_position_teme_km'][2]:.1f} km",
+        f"- **轨道高度（地心距-RE）**：主星 {ev['primary_altitude_km']:.1f} km / 次星 {ev['secondary_altitude_km']:.1f} km",
+        f"- **历元年龄**：主星 {ev['primary_epoch_age_days']:.2f} 天 / 次星 {ev['secondary_epoch_age_days']:.2f} 天",
+        f"- **NASA CARA Foster 2D Pc 演示值**：{pc_txt}（{ev.get('pc_basis')}）",
+        "",
+        "## 分级依据",
+        f"按最小距离分级：严重 < {levels.get('red')} km；警告 {levels.get('red')}–{levels.get('orange')} km；"
+        f"关注 {levels.get('orange')}–{levels.get('yellow')} km；监测 {levels.get('yellow')}–{window.get('watch_radius_km')} km。",
+        "",
+        "## 建议处置",
+        "1. 本事件来自 TLE/SGP4 距离初筛，**不是碰撞概率告警**；请以业务定轨/精密星历与 CDM 协方差复核。",
+        "2. 持续跟踪后续 TLE 并重算；临近 TCA 前 24 h 加密复核。",
+        "3. 若基于 CDM 的 Pc 超过任务阈值，按值班流程会商规避机动方案。",
+        "",
+        "## 数据来源与免责声明",
+        f"- 星历：CelesTrak GP/OMM（公开群组），SGP4 WGS-72 TEME；时间 UTC。筛选窗口 {window.get('start_utc')} — {window.get('end_utc')}。",
+        f"- {disclaimer}",
+    ]
+    return "\n".join(lines) + "\n"

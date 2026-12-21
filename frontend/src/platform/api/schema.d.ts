@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+    "/api/v1/orbit/conjunctions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 接近事件列表（TCA 距离初筛） */
+        get: operations["conjunctions_api_v1_orbit_conjunctions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/conjunctions/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 接近事件详情与简报 */
+        get: operations["conjunction_detail_api_v1_orbit_conjunctions__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/decay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 选中卫星高度衰减曲线（ChartSpec 单 Y 轴 km） */
+        get: operations["decay_api_v1_orbit_decay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 轨道预警总览（KPI + 空间天气 + 衰减曲线 + 计数） */
+        get: operations["overview_api_v1_orbit_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/alerts": {
         parameters: {
             query?: never;
@@ -448,6 +516,114 @@ export interface components {
             /** Sources */
             sources?: components["schemas"]["SourceRef"][];
         };
+        /** ConjunctionDetail */
+        ConjunctionDetail: {
+            /** Briefing Markdown */
+            briefing_markdown?: string | null;
+            /** Data As Of Utc */
+            data_as_of_utc: string;
+            /** Data Source */
+            data_source: string;
+            /** Disclaimer */
+            disclaimer: string;
+            /** Event Id */
+            event_id: string;
+            /** Filter Stage */
+            filter_stage: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "red" | "orange" | "yellow" | "blue";
+            /** Miss Distance Km */
+            miss_distance_km: number;
+            /** Pc Basis */
+            pc_basis?: string | null;
+            /** Pc Demo */
+            pc_demo?: number | null;
+            /** Pc Disclaimer */
+            pc_disclaimer: string;
+            primary: components["schemas"]["TargetRef"];
+            /** Primary Altitude Km */
+            primary_altitude_km?: number | null;
+            /** Primary Epoch Age Days */
+            primary_epoch_age_days?: number | null;
+            /** Relative Position Teme Km */
+            relative_position_teme_km?: number[];
+            /** Relative Speed Km S */
+            relative_speed_km_s: number;
+            /** Satellite Id */
+            satellite_id: string;
+            secondary: components["schemas"]["TargetRef"];
+            /** Secondary Altitude Km */
+            secondary_altitude_km?: number | null;
+            /** Secondary Epoch Age Days */
+            secondary_epoch_age_days?: number | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Tca Utc */
+            tca_utc: string;
+            /** Threshold Km */
+            threshold_km: number;
+        };
+        /** ConjunctionEvent */
+        ConjunctionEvent: {
+            /** Data As Of Utc */
+            data_as_of_utc: string;
+            /** Data Source */
+            data_source: string;
+            /** Event Id */
+            event_id: string;
+            /** Filter Stage */
+            filter_stage: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "red" | "orange" | "yellow" | "blue";
+            /** Miss Distance Km */
+            miss_distance_km: number;
+            /** Pc Basis */
+            pc_basis?: string | null;
+            /** Pc Demo */
+            pc_demo?: number | null;
+            primary: components["schemas"]["TargetRef"];
+            /** Relative Speed Km S */
+            relative_speed_km_s: number;
+            /** Satellite Id */
+            satellite_id: string;
+            secondary: components["schemas"]["TargetRef"];
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Tca Utc */
+            tca_utc: string;
+            /** Threshold Km */
+            threshold_km: number;
+        };
+        /** ConjunctionList */
+        ConjunctionList: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Demo Mode */
+            demo_mode: boolean;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Items */
+            items: components["schemas"]["ConjunctionEvent"][];
+            /** Notes */
+            notes?: string | null;
+            /** Threshold Km */
+            threshold_km: number;
+            /** Total */
+            total: number;
+            window: components["schemas"]["TimeWindow"];
+        };
         /** EntityRef */
         EntityRef: {
             /** Id */
@@ -683,6 +859,41 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** OrbitOverview */
+        OrbitOverview: {
+            /** Alert Event Count */
+            alert_event_count: number;
+            /** As Of Utc */
+            as_of_utc: string;
+            decay_chart: components["schemas"]["ChartSpec"];
+            /** Demo Mode */
+            demo_mode: boolean;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Horizon Days */
+            horizon_days: number;
+            /** Kpis */
+            kpis?: components["schemas"]["KpiItem"][];
+            /** Min Miss Distance Km */
+            min_miss_distance_km?: number | null;
+            /** Monitor Event Count */
+            monitor_event_count: number;
+            /** Notes */
+            notes?: string | null;
+            /** Satellites */
+            satellites?: components["schemas"]["SatelliteOption"][];
+            /** Selected Satellite Id */
+            selected_satellite_id: string;
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            space_weather: components["schemas"]["SpaceWeatherPanel"];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            window: components["schemas"]["TimeWindow"];
+        };
         /** OverviewModule */
         OverviewModule: {
             /** Error */
@@ -795,6 +1006,28 @@ export interface components {
              */
             regime: string;
         };
+        /** SatelliteOption */
+        SatelliteOption: {
+            /** Epoch Utc */
+            epoch_utc?: string | null;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Norad Id */
+            norad_id: number;
+            /** Period Minutes */
+            period_minutes?: number | null;
+            /** Regime */
+            regime: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "primary" | "decay_reference";
+            /** Satellite Id */
+            satellite_id: string;
+        };
         /** SituationSummary */
         SituationSummary: {
             /** As Of Utc */
@@ -842,6 +1075,77 @@ export interface components {
             /** Updated At Utc */
             updated_at_utc: string;
         };
+        /** SpaceWeatherEvent */
+        SpaceWeatherEvent: {
+            /** Detail */
+            detail?: string | null;
+            /** End Utc */
+            end_utc?: string | null;
+            /** Event Id */
+            event_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "alert" | "flare" | "cme" | "storm";
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Source Name */
+            source_name: string;
+            /** Start Utc */
+            start_utc: string;
+            /** Title */
+            title: string;
+        };
+        /** SpaceWeatherIndex */
+        SpaceWeatherIndex: {
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Observed At Utc */
+            observed_at_utc: string;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value: number | string | null;
+        };
+        /** SpaceWeatherPanel */
+        SpaceWeatherPanel: {
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /**
+             * Demo Mode
+             * @default false
+             */
+            demo_mode: boolean;
+            /** Events */
+            events?: components["schemas"]["SpaceWeatherEvent"][];
+            /** Indices */
+            indices?: components["schemas"]["SpaceWeatherIndex"][];
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
         /** Station */
         Station: {
             /** Alt M */
@@ -856,6 +1160,25 @@ export interface components {
             name: string;
             /** Region */
             region?: string | null;
+        };
+        /** TargetRef */
+        TargetRef: {
+            /** Cospar Id */
+            cospar_id?: string | null;
+            /** Name */
+            name: string;
+            /** Norad Id */
+            norad_id: number;
+            /** Object Group */
+            object_group?: string | null;
+            /**
+             * Role
+             * @default secondary
+             * @enum {string}
+             */
+            role: "primary" | "secondary";
+            /** Satellite Id */
+            satellite_id?: string | null;
         };
         /** TimeWindow */
         TimeWindow: {
@@ -896,6 +1219,137 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    conjunctions_api_v1_orbit_conjunctions_get: {
+        parameters: {
+            query?: {
+                /** @description 预测窗口天数：3 / 5 / 7 */
+                window_days?: number | null;
+                /** @description 按主星 ID 过滤（可选） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConjunctionList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    conjunction_detail_api_v1_orbit_conjunctions__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConjunctionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decay_api_v1_orbit_decay_get: {
+        parameters: {
+            query?: {
+                /** @description 卫星 ID（NORAD 号字符串） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChartSpec"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_api_v1_orbit_overview_get: {
+        parameters: {
+            query?: {
+                /** @description 预测窗口天数：3 / 5 / 7 */
+                window_days?: number | null;
+                /** @description 衰减曲线选中的卫星 ID（NORAD 号字符串） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbitOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     platform_alerts_api_v1_platform_alerts_get: {
         parameters: {
             query?: {

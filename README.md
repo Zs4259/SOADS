@@ -14,6 +14,7 @@
 | [docs/AI开发提示词.md](docs/AI开发提示词.md) | 交给 AI 编程工具的分阶段提示词（底座 → 模块 → 助手 → 验收）与常见错误清单 |
 | [AGENTS.md](AGENTS.md) | 仓库级开发规则（`CLAUDE.md` 通过 `@AGENTS.md` 引用） |
 | [docs/modules/weather.md](docs/modules/weather.md) | `weather` 示例模块卡（接口、单位、示例阈值、已知限制） |
+| [docs/modules/orbit.md](docs/modules/orbit.md) | `orbit` 轨道预警模块卡（空间天气、轨道衰减、交会接近初筛；接口、来源、单位、阈值、已知限制） |
 | `frontend/src/assets/geo/world-110m.geojson` | 已预置的离线世界底图（Natural Earth 公共领域数据），供 `MapPanel` 使用，不要删除或改为在线瓦片 |
 
 ## 10 分钟跑通
@@ -58,8 +59,8 @@ SATOPS_DEMO_AS_OF_UTC=2026-12-21T01:00:00Z
 重启后端。此时：
 
 - 平台时钟固定为 `2026-12-21T01:00:00Z`（`now_utc()` / `nowUtc()`），顶栏显示 **演示数据** 标签与 **演示时钟**；
-- `weather` 示例模块返回确定性 fixture 并标注"示例数据"；
-- 首页、告警中心、`/m/weather`、AI 助手规则版简报均可在断网下演示。
+- `weather` 示例模块与 `orbit` 轨道预警模块返回确定性 fixture 并标注"示例数据"；
+- 首页、告警中心、`/m/weather`、`/m/orbit`、AI 助手规则版简报均可在断网下演示。
 
 > `SATOPS_DEMO_MODE=1` 而缺少 `SATOPS_DEMO_AS_OF_UTC` 时后端会启动失败并给出清晰提示。
 
@@ -114,7 +115,9 @@ SOADS/
 │  │  │                     artifacts、alerts、summary、assistant（规则版简报 + LLM 问答）
 │  │  ├─ contracts/         Pydantic 契约：common、summary、alert、visual、catalog、artifact、assistant、platform
 │  │  ├─ platform/          平台路由 /api/v1/platform/* 与快照服务（30 s TTL 缓存）
-│  │  └─ modules/weather/   示例模块（MODULE + router + service + summary + alerts + fixtures/）
+│  │  └─ modules/           业务模块：weather（示例）、orbit（C：轨道预警）
+│  │      ├─ weather/       MODULE + router + service + summary + alerts + fixtures/
+│  │      └─ orbit/         MODULE + router + service + summary + alerts + schemas + cw/ 算法包 + fixtures/
 │  ├─ tests/               底座与示例模块测试（注册器、时间、摘要/告警聚合、产物安全、简报、FAQ…）
 │  └─ var/                  运行期产物（gitignore）
 ├─ frontend/
@@ -126,9 +129,11 @@ SOADS/
 │     │                     pages/（Overview、Alerts、PlatformStatus、NotFound）、context/、
 │     │                     ui/（QueryState 等共享组件）、charts/（TimeSeriesChart、GanttChart、MapPanel）、
 │     │                     assistant/（AssistantDrawer）、styles/、utils/
-│     └─ modules/weather/   index.tsx（defineModule）+ pages/WeatherOverview + api.ts
+│     └─ modules/
+│        ├─ weather/        index.tsx（defineModule）+ pages/WeatherOverview + api.ts
+│        └─ orbit/          index.tsx（defineModule）+ pages/OrbitPage + components/ + api.ts
 ├─ scripts/                 export_openapi.py、check_modules.py
-├─ docs/                    规格、提示词、模块卡 docs/modules/weather.md
+├─ docs/                    规格、提示词、模块卡 docs/modules/{weather,orbit}.md
 ├─ openapi.json             由 scripts/export_openapi.py 生成（提交）
 └─ .env.example  .gitignore
 ```
@@ -164,22 +169,23 @@ SOADS/
 3. 新增 `config/modules/<id>.yaml` 与 `docs/modules/<id>.md`。
 4. 重启后端、刷新前端即可；`python scripts/check_modules.py` 校验前后端目录一致；在 `config/platform.yaml` 的 `modules.enabled` 中移除 ID 即可禁用。
 
-示例参考：`backend/app/modules/weather/` 与 `frontend/src/modules/weather/`。
+示例参考：`backend/app/modules/weather/` 与 `frontend/src/modules/weather/`（最小契约演示）；完整业务模块参考：`backend/app/modules/orbit/` 与 `frontend/src/modules/orbit/`。
 
 ## 当前实现范围
 
-**已完成（P0 底座 + 示例模块）**
+**已完成（P0 底座 + weather 示例模块 + orbit 轨道预警模块）**
 
 - 仓库骨架、配置与主数据、Pydantic 契约（含 OpenAPI 额外契约模型 GanttSpec / ArtifactEnvelope / ProblemDetails）、`openapi.json` 与 `schema.d.ts` 同步。
 - 后端：配置/主数据/平台时钟（演示时钟）、错误 ProblemDetails、request_id 日志、模块注册器（自动发现、隔离、`STRICT_MODULES`、3 s 超时）、摘要/告警聚合、产物存储（路径白名单 + 原子写入）、平台 9 个接口、规则版简报 + LLM 问答。
 - 前端：应用壳（可折叠侧边栏、顶栏 UTC 时钟/刷新/告警徽标/演示标签/AI 入口）、模块自动发现、模块级 Suspense + ErrorBoundary、统一 API 客户端与 hooks、约 18 个共享组件、三个标准图表组件（TimeSeriesChart 单 Y 轴 / GanttChart CSS 时间轴 / MapPanel 离线 ECharts geo）、首页、告警中心、平台状态页、AI 助手抽屉、404。
 - `weather` 示例模块：`/api/v1/weather/demo-series`、`/api/v1/weather/station-status`、摘要、两条示例告警、演示产物 `station_risk`、`/m/weather` 页面（KPI + 地图 + 趋势 + 告警，URL 写回 `station_id` / 时间窗）。
-- 测试：后端 99 项（注册器、时间、摘要/告警聚合、产物安全、配置脱敏、简报/上下文/LLM 假上游、平台 API、SPA 回退、模块约定、脚本）；前端 24 项（time/format、模块发现、QueryState、ApiError、moduleLink）。
+- `orbit` 轨道预警模块（C）：`/api/v1/orbit/{overview,decay,conjunctions,conjunctions/{event_id}}`、摘要与交会告警（蓝→info / 黄→watch / 橙→warning / 红→critical）、产物 `orbit_snapshot`、`/m/orbit` 页面（KPI + 空间天气卡片 + 高度衰减曲线 + 接近事件表 + 事件抽屉/简报，URL 写回 `satellite_id`、时间窗、`event_id`）。算法包 `orbit/cw/`（SGP4 外推、壳层粗筛→TCA 精筛、NASA CARA Foster 2D Pc 演示、历史 TLE 衰减分析）；演示模式读确定性 fixture，真实模式经 httpx/curl 调上游并缓存到 `backend/var/orbit/`。新增依赖 `numpy`、`scipy`、`sgp4`。
+- 测试：后端 114 项（注册器、时间、摘要/告警聚合、产物安全、配置脱敏、简报/上下文/LLM 假上游、平台 API、SPA 回退、模块约定、脚本、orbit 核心与接口）；前端 28 项（time/format、模块发现、QueryState、ApiError、moduleLink、orbit 页面）。
 
 **未做 / P1 可裁剪项**
 
 - LLM 问答（P1）已实现并带 fake LLM 测试；平台状态页（P1）已实现。
 - Docker 单容器构建、简报另存 `backend/var/briefs/` 未做（P1 可裁剪项）。
-- `schedule` / `orbit` 模块按分工由 B/C 各自接入，本仓库当前只有 `weather` 示例模块；`modules.enabled` 已预置三者 ID。
+- `schedule` 模块按分工由 B 后续接入；`weather`、`orbit` 已接入，`modules.enabled` 已预置三者 ID。
 - `weather` 仅为契约演示模块：不含真实雨衰/阵风算法与真实上游接入，非演示模式返回 502 `UPSTREAM_ERROR` 并在摘要中显示不可用。
 - 世界底图经 Vite `?raw` 内联后运行时 `JSON.parse` 并注册 ECharts geo，构建产物提示单 chunk > 500 kB（原型可接受，后续可按需拆包）。

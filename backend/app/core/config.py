@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     satops_demo_mode: bool | None = None
     satops_demo_as_of_utc: str | None = None
     weather_service_url: str = "http://127.0.0.1:8000"
-    space_weather_service_url: str = "http://127.0.0.1:8000"
+    space_weather_service_url: str = "http://127.0.0.1:8101"
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
@@ -84,7 +84,7 @@ class PlatformConfig(BaseModel):
     data_dir: Path
     env: str = "development"
     weather_service_url: str = "http://127.0.0.1:8000"
-    space_weather_service_url: str = "http://127.0.0.1:8000"
+    space_weather_service_url: str = "http://127.0.0.1:8101"
     llm_base_url: str = ""
     llm_api_key: str = Field(default="", repr=False)
     llm_model: str = ""

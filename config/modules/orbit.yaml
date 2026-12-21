@@ -1,0 +1,95 @@
+# 轨道预警（orbit）模块私有配置 —— 主星、阈值、分级、衰减目标与 Pc 假设（阈值示例值由模块 C 维护）
+orbit:
+  demo_note: "示例数据：源自 2026-12-17/18 真实运行结果并平移至演示基准时刻，非实时预报"
+  demo_anchor_utc: "2026-12-21T01:00:00Z"
+  default_window_days: 7
+  window_presets_days: [3, 5, 7]
+
+  satellites:
+    primaries:
+      - id: "59705"
+        norad_id: 59705
+        name: "ZHIHUI TIANWANG-1 01A"
+        label: "智慧天网一号 01A（主星）"
+        cospar_id: "24087A"
+        regime: "meo"
+        tle_file: "data/tle_59705.txt"
+      - id: "59706"
+        norad_id: 59706
+        name: "ZHIHUI TIANWANG-1 01B"
+        label: "智慧天网一号 01B（主星）"
+        cospar_id: "24087B"
+        regime: "meo"
+        tle_file: "data/tle_59706.txt"
+    decay_reference:
+      - { id: "25544", norad_id: 25544, name: "ISS (ZARYA)", label: "ISS（LEO 参考）", regime: "leo" }
+      - { id: "48274", norad_id: 48274, name: "CSS (TIANHE)", label: "天和核心舱（LEO 参考）", regime: "leo" }
+      - { id: "20580", norad_id: 20580, name: "HST", label: "HST（LEO 参考）", regime: "leo" }
+      - { id: "43013", norad_id: 43013, name: "NOAA 20", label: "NOAA 20（LEO 参考）", regime: "leo" }
+
+  screening:
+    horizon_days: 7
+    step_seconds: 60
+    threshold_km: 5.0          # 告警阈值（≤5 km 生成事件简报）
+    watch_radius_km: 25.0      # 监测半径（5–25 km 为监测级）
+    merge_window_minutes: 10
+    max_rel_speed_km_s: 16.0
+    levels_km:
+      red: 1.0
+      orange: 3.0
+      yellow: 5.0
+    severity_map:
+      red: critical
+      orange: warning
+      yellow: watch
+      blue: info
+
+  catalog:
+    groups: [active, gnss, stations, planet, cubesat, amateur, resource, dmc, education,
+             engineering, last-30-days, science, other-comm, military, radar, sar, geodetic,
+             x-comm, weather]
+    cache_hours: 2
+    max_epoch_age_days: 30
+    shell_margin_km: 80
+
+  pc_demo:
+    enabled: true
+    hbr_km: 0.02
+    primary_sigma_km: [0.3, 0.8, 0.3]
+    secondary_sigma_km: [0.5, 1.5, 0.5]
+    along_track_growth_km_per_day: 0.25
+    disclaimer: "Pc 演示值采用 NASA CARA Foster 2D 算法 + 假设 RTN 协方差（TLE 不含真实协方差），仅用于流程演示，不可作为避碰决策依据。"
+
+  decay:
+    targets:
+      - { norad: 25544, name: "ISS (ZARYA)" }
+      - { norad: 48274, name: "CSS (TIANHE)" }
+      - { norad: 20580, name: "HST" }
+      - { norad: 43013, name: "NOAA 20" }
+    snapshot_dates: ["20230125", "20230424", "20240108", "20240311", "20240409", "20240513",
+                     "20240616", "20240808", "20241007", "20241103", "20250203", "20250523",
+                     "20250901", "20251220", "20260406", "20260501"]
+    maneuver_threshold_km_per_day: -0.2
+
+  space_weather:
+    analysis_start_date: "2023-01-01"
+    events_days: 30
+    daily_chart_days: 120
+    gateway_timeout_s: 10.0
+    thresholds:
+      kp_watch: 5.0
+      kp_warning: 6.0
+      kp_critical: 7.0
+      dst_watch_nt: -30.0
+      dst_warning_nt: -50.0
+      dst_critical_nt: -100.0
+      proton_watch_pfu: 1.0
+      proton_warning_pfu: 10.0
+
+  cache:
+    result_ttl_s: 1800
+    stale_after_seconds: 7200
+
+  upstream:
+    timeout_s: 10.0
+    retries: 1

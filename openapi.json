@@ -622,6 +622,362 @@
         "title": "ChatResponse",
         "type": "object"
       },
+      "ConjunctionDetail": {
+        "properties": {
+          "briefing_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Briefing Markdown"
+          },
+          "data_as_of_utc": {
+            "title": "Data As Of Utc",
+            "type": "string"
+          },
+          "data_source": {
+            "minLength": 1,
+            "title": "Data Source",
+            "type": "string"
+          },
+          "disclaimer": {
+            "minLength": 1,
+            "title": "Disclaimer",
+            "type": "string"
+          },
+          "event_id": {
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "filter_stage": {
+            "minLength": 1,
+            "title": "Filter Stage",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "red",
+              "orange",
+              "yellow",
+              "blue"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "miss_distance_km": {
+            "minimum": 0.0,
+            "title": "Miss Distance Km",
+            "type": "number"
+          },
+          "pc_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pc Basis"
+          },
+          "pc_demo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pc Demo"
+          },
+          "pc_disclaimer": {
+            "minLength": 1,
+            "title": "Pc Disclaimer",
+            "type": "string"
+          },
+          "primary": {
+            "$ref": "#/components/schemas/TargetRef"
+          },
+          "primary_altitude_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Altitude Km"
+          },
+          "primary_epoch_age_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Epoch Age Days"
+          },
+          "relative_position_teme_km": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "title": "Relative Position Teme Km",
+            "type": "array"
+          },
+          "relative_speed_km_s": {
+            "minimum": 0.0,
+            "title": "Relative Speed Km S",
+            "type": "number"
+          },
+          "satellite_id": {
+            "minLength": 1,
+            "title": "Satellite Id",
+            "type": "string"
+          },
+          "secondary": {
+            "$ref": "#/components/schemas/TargetRef"
+          },
+          "secondary_altitude_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Altitude Km"
+          },
+          "secondary_epoch_age_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Epoch Age Days"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "tca_utc": {
+            "title": "Tca Utc",
+            "type": "string"
+          },
+          "threshold_km": {
+            "exclusiveMinimum": 0.0,
+            "title": "Threshold Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "event_id",
+          "satellite_id",
+          "primary",
+          "secondary",
+          "tca_utc",
+          "miss_distance_km",
+          "relative_speed_km_s",
+          "level",
+          "severity",
+          "filter_stage",
+          "data_source",
+          "data_as_of_utc",
+          "threshold_km",
+          "pc_disclaimer",
+          "disclaimer"
+        ],
+        "title": "ConjunctionDetail",
+        "type": "object"
+      },
+      "ConjunctionEvent": {
+        "properties": {
+          "data_as_of_utc": {
+            "title": "Data As Of Utc",
+            "type": "string"
+          },
+          "data_source": {
+            "minLength": 1,
+            "title": "Data Source",
+            "type": "string"
+          },
+          "event_id": {
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "filter_stage": {
+            "minLength": 1,
+            "title": "Filter Stage",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "red",
+              "orange",
+              "yellow",
+              "blue"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "miss_distance_km": {
+            "minimum": 0.0,
+            "title": "Miss Distance Km",
+            "type": "number"
+          },
+          "pc_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pc Basis"
+          },
+          "pc_demo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pc Demo"
+          },
+          "primary": {
+            "$ref": "#/components/schemas/TargetRef"
+          },
+          "relative_speed_km_s": {
+            "minimum": 0.0,
+            "title": "Relative Speed Km S",
+            "type": "number"
+          },
+          "satellite_id": {
+            "minLength": 1,
+            "title": "Satellite Id",
+            "type": "string"
+          },
+          "secondary": {
+            "$ref": "#/components/schemas/TargetRef"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "tca_utc": {
+            "title": "Tca Utc",
+            "type": "string"
+          },
+          "threshold_km": {
+            "exclusiveMinimum": 0.0,
+            "title": "Threshold Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "event_id",
+          "satellite_id",
+          "primary",
+          "secondary",
+          "tca_utc",
+          "miss_distance_km",
+          "relative_speed_km_s",
+          "level",
+          "severity",
+          "filter_stage",
+          "data_source",
+          "data_as_of_utc",
+          "threshold_km"
+        ],
+        "title": "ConjunctionEvent",
+        "type": "object"
+      },
+      "ConjunctionList": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConjunctionEvent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "threshold_km": {
+            "exclusiveMinimum": 0.0,
+            "title": "Threshold Km",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "window": {
+            "$ref": "#/components/schemas/TimeWindow"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "generated_at_utc",
+          "as_of_utc",
+          "window",
+          "demo_mode",
+          "threshold_km"
+        ],
+        "title": "ConjunctionList",
+        "type": "object"
+      },
       "EntityRef": {
         "properties": {
           "id": {
@@ -1254,6 +1610,113 @@
         "title": "ModuleStatusItem",
         "type": "object"
       },
+      "OrbitOverview": {
+        "properties": {
+          "alert_event_count": {
+            "minimum": 0.0,
+            "title": "Alert Event Count",
+            "type": "integer"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "decay_chart": {
+            "$ref": "#/components/schemas/ChartSpec"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "horizon_days": {
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/KpiItem"
+            },
+            "maxItems": 6,
+            "title": "Kpis",
+            "type": "array"
+          },
+          "min_miss_distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Miss Distance Km"
+          },
+          "monitor_event_count": {
+            "minimum": 0.0,
+            "title": "Monitor Event Count",
+            "type": "integer"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "satellites": {
+            "items": {
+              "$ref": "#/components/schemas/SatelliteOption"
+            },
+            "title": "Satellites",
+            "type": "array"
+          },
+          "selected_satellite_id": {
+            "minLength": 1,
+            "title": "Selected Satellite Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "space_weather": {
+            "$ref": "#/components/schemas/SpaceWeatherPanel"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "#/components/schemas/TimeWindow"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "window",
+          "horizon_days",
+          "demo_mode",
+          "space_weather",
+          "selected_satellite_id",
+          "decay_chart",
+          "alert_event_count",
+          "monitor_event_count"
+        ],
+        "title": "OrbitOverview",
+        "type": "object"
+      },
       "OverviewModule": {
         "properties": {
           "error": {
@@ -1546,6 +2009,73 @@
         "title": "Satellite",
         "type": "object"
       },
+      "SatelliteOption": {
+        "properties": {
+          "epoch_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epoch Utc"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "period_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Minutes"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "decay_reference"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "satellite_id": {
+            "minLength": 1,
+            "title": "Satellite Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "satellite_id",
+          "name",
+          "label",
+          "norad_id",
+          "regime",
+          "role"
+        ],
+        "title": "SatelliteOption",
+        "type": "object"
+      },
       "SituationSummary": {
         "properties": {
           "as_of_utc": {
@@ -1678,6 +2208,198 @@
         "title": "SourceRef",
         "type": "object"
       },
+      "SpaceWeatherEvent": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "end_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Utc"
+          },
+          "event_id": {
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "alert",
+              "flare",
+              "cme",
+              "storm"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_name": {
+            "minLength": 1,
+            "title": "Source Name",
+            "type": "string"
+          },
+          "start_utc": {
+            "title": "Start Utc",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "kind",
+          "title",
+          "start_utc",
+          "source_name"
+        ],
+        "title": "SpaceWeatherEvent",
+        "type": "object"
+      },
+      "SpaceWeatherIndex": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "observed_at_utc": {
+            "title": "Observed At Utc",
+            "type": "string"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "value",
+          "observed_at_utc"
+        ],
+        "title": "SpaceWeatherIndex",
+        "type": "object"
+      },
+      "SpaceWeatherPanel": {
+        "properties": {
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "demo_mode": {
+            "default": false,
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceWeatherEvent"
+            },
+            "maxItems": 30,
+            "title": "Events",
+            "type": "array"
+          },
+          "indices": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceWeatherIndex"
+            },
+            "maxItems": 8,
+            "title": "Indices",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "title": "SpaceWeatherPanel",
+        "type": "object"
+      },
       "Station": {
         "additionalProperties": false,
         "properties": {
@@ -1733,6 +2455,67 @@
           "lon_deg"
         ],
         "title": "Station",
+        "type": "object"
+      },
+      "TargetRef": {
+        "properties": {
+          "cospar_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cospar Id"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "object_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Group"
+          },
+          "role": {
+            "default": "secondary",
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "satellite_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satellite Id"
+          }
+        },
+        "required": [
+          "name",
+          "norad_id"
+        ],
+        "title": "TargetRef",
         "type": "object"
       },
       "TimeWindow": {
@@ -1820,6 +2603,237 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/orbit/conjunctions": {
+      "get": {
+        "operationId": "conjunctions_api_v1_orbit_conjunctions_get",
+        "parameters": [
+          {
+            "description": "预测窗口天数：3 / 5 / 7",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "预测窗口天数：3 / 5 / 7",
+              "title": "Window Days"
+            }
+          },
+          {
+            "description": "按主星 ID 过滤（可选）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按主星 ID 过滤（可选）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConjunctionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "接近事件列表（TCA 距离初筛）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/conjunctions/{event_id}": {
+      "get": {
+        "operationId": "conjunction_detail_api_v1_orbit_conjunctions__event_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConjunctionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "接近事件详情与简报",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/decay": {
+      "get": {
+        "operationId": "decay_api_v1_orbit_decay_get",
+        "parameters": [
+          {
+            "description": "卫星 ID（NORAD 号字符串）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "卫星 ID（NORAD 号字符串）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartSpec"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "选中卫星高度衰减曲线（ChartSpec 单 Y 轴 km）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/overview": {
+      "get": {
+        "operationId": "overview_api_v1_orbit_overview_get",
+        "parameters": [
+          {
+            "description": "预测窗口天数：3 / 5 / 7",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "预测窗口天数：3 / 5 / 7",
+              "title": "Window Days"
+            }
+          },
+          {
+            "description": "衰减曲线选中的卫星 ID（NORAD 号字符串）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "衰减曲线选中的卫星 ID（NORAD 号字符串）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrbitOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "轨道预警总览（KPI + 空间天气 + 衰减曲线 + 计数）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
     "/api/v1/platform/alerts": {
       "get": {
         "operationId": "platform_alerts_api_v1_platform_alerts_get",
