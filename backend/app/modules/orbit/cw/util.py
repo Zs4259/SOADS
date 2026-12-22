@@ -74,7 +74,8 @@ def http_get(url: str, *, params=None, timeout=30.0, retries=1, headers=None) ->
     last = ""
     for attempt in range(retries + 1):
         try:
-            with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            # trust_env=False：本机系统代理会把 127.0.0.1 的 ENV Gateway 请求也转发出去导致 502
+            with httpx.Client(timeout=timeout, follow_redirects=True, trust_env=False) as client:
                 r = client.get(url, params=params, headers=h)
             if r.status_code == 200:
                 return r

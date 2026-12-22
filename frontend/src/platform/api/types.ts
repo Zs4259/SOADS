@@ -40,3 +40,7 @@ export type BriefResponse = Schemas["BriefResponse"];
 export type ChatResponse = Schemas["ChatResponse"];
 export type ArtifactEnvelope = Schemas["ArtifactEnvelope"];
 export type ProblemDetails = Schemas["ProblemDetails"];
+export type LogEntry = Schemas["LogEntry"];
+export type LogsResponse = Schemas["LogsResponse"];
+export type EndpointInfo = Schemas["EndpointInfo"];
+export type EndpointsResponse = Schemas["EndpointsResponse"];

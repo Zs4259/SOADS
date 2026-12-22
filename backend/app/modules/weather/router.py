@@ -1,27 +1,76 @@
-"""weather 示例模块 HTTP 层（只做参数校验与调用 service，不写算法）。"""
+"""weather 模块 HTTP 层（参数校验 + 调 service，不写算法、不直接访问上游）。"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
-from app.contracts.visual import ChartSpec, MapSpec
+from app.contracts.visual import ChartSpec
 from app.core.deps import get_context
 from app.core.module import PlatformContext
 
-from .service import get_demo_series, get_station_status
+from .schemas import Metric, RadarFrames, WeatherOverview
+from .service import (
+    build_series,
+    get_basemap_tile,
+    get_overview,
+    get_radar_frames,
+    get_radar_tile,
+)
 
 router = APIRouter()
 
 
-@router.get("/demo-series", response_model=ChartSpec, summary="示例雨衰趋势（示例数据）")
-def demo_series(
-    station_id: str | None = Query(default=None),
-    hours: int = Query(default=72, ge=1, le=72),
+@router.get("/overview", response_model=WeatherOverview, summary="气象态势总览（站点实况 + 24h 预报峰值 + 地图）")
+def overview(ctx: PlatformContext = Depends(get_context)) -> WeatherOverview:
+    return get_overview(ctx)
+
+
+@router.get("/series", response_model=ChartSpec, summary="站点降雨率/阵风/Ka 雨衰趋势（ChartSpec 单 Y 轴）")
+def series(
+    station_id: str | None = Query(default=None, description="站点 ID（缺省取主数据第一个站点）"),
+    metric: Metric = Query(default="rain_rate", description="rain_rate | wind_gust | rain_fade"),
     ctx: PlatformContext = Depends(get_context),
 ) -> ChartSpec:
-    return get_demo_series(ctx, station_id=station_id, hours=hours)
+    return build_series(ctx, station_id, metric)
 
 
-@router.get("/station-status", response_model=MapSpec, summary="示例站点状态（示例数据）")
-def station_status(ctx: PlatformContext = Depends(get_context)) -> MapSpec:
-    return get_station_status(ctx)
+@router.get("/radar/frames", response_model=RadarFrames, summary="雷达帧列表（RainViewer，经后端代理）")
+def radar_frames(ctx: PlatformContext = Depends(get_context)) -> RadarFrames:
+    return get_radar_frames(ctx)
+
+
+@router.get(
+    "/radar/tiles/{frame_id}/{z}/{x}/{y}",
+    summary="雷达瓦片代理（RainViewer PNG）",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}}},
+)
+def radar_tile(
+    frame_id: int,
+    z: int,
+    x: int,
+    y: int,
+    ctx: PlatformContext = Depends(get_context),
+) -> Response:
+    content, _ctype = get_radar_tile(ctx, frame_id, z, x, y)
+    return Response(content=content, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
+
+
+@router.get(
+    "/radar/basemap/{z}/{x}/{y}",
+    summary="雷达底图瓦片代理（Esri，JPEG）",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}}}},
+)
+def basemap_tile(
+    z: int,
+    x: int,
+    y: int,
+    ctx: PlatformContext = Depends(get_context),
+) -> Response:
+    content, ctype = get_basemap_tile(ctx, z, x, y)
+    return Response(
+        content=content,
+        media_type=ctype or "image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )

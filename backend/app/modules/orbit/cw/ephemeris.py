@@ -91,7 +91,7 @@ def fetch_group(group: str, cache_dir: Path, cache_hours: float = 2.0) -> tuple[
         except json.JSONDecodeError:
             pass
     try:
-        r = curl_get(CELESTRAK_GP, params={"GROUP": group, "FORMAT": "json"}, timeout=300)
+        r = curl_get(CELESTRAK_GP, params={"GROUP": group, "FORMAT": "json"}, timeout=60)
         data = r.json()
         if not isinstance(data, list):
             raise UpstreamError("CelesTrak 返回非列表 JSON")
@@ -134,7 +134,7 @@ def load_catalog(catalog_cfg: dict, cache_dir: Path) -> tuple[list[dict], list[d
     return list(seen.values()), statuses
 
 
-def fetch_snapshot_text(cache_dir: Path, date_str: str, timeout: int = 60) -> tuple[str, str]:
+def fetch_snapshot_text(cache_dir: Path, date_str: str, timeout: int = 8) -> tuple[str, str]:
     """加载/下载全编目历史 TLE 快照（Bill-Gray/tles 公开镜像）。"""
     d = Path(cache_dir) / "tle_archive"
     d.mkdir(parents=True, exist_ok=True)

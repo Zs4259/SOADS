@@ -71,6 +71,26 @@ export function useAlerts(filters: AlertFilters = {}) {
   });
 }
 
+export type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+
+export function usePlatformLogs(level?: LogLevel, limit = 200, refreshMs = 5000) {
+  return useQuery({
+    queryKey: ["platform", "logs", level ?? "ALL", limit],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/platform/logs", { params: { query: { level, limit } } })),
+    refetchInterval: refreshMs,
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function usePlatformEndpoints() {
+  return useQuery({
+    queryKey: ["platform", "endpoints"],
+    queryFn: () => unwrap(api.GET("/api/v1/platform/endpoints")),
+    staleTime: 5 * 60_000,
+  });
+}
+
 export function useAssistantCapabilities() {
   return useQuery({
     queryKey: ["platform", "assistant", "capabilities"],

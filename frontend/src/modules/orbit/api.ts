@@ -36,14 +36,14 @@ export function useOrbitOverview(windowDays: number, satelliteId?: string) {
 }
 
 /** 接近事件列表（TCA 距离初筛）。 */
-export function useOrbitConjunctions(windowDays: number) {
+export function useOrbitConjunctions(windowDays: number, satelliteId?: string) {
   return useQuery({
-    queryKey: ["orbit", "conjunctions", windowDays],
+    queryKey: ["orbit", "conjunctions", windowDays, satelliteId ?? ""],
     queryFn: async () => {
       try {
         return await unwrap(
           api.GET("/api/v1/orbit/conjunctions", {
-            params: { query: { window_days: windowDays } },
+            params: { query: { window_days: windowDays, satellite_id: satelliteId || undefined } },
           }),
         );
       } catch (error) {

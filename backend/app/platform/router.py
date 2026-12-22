@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
 
@@ -16,11 +16,16 @@ from app.contracts.catalog import Catalog
 from app.contracts.common import Severity
 from app.contracts.platform import (
     AlertsResponse,
+    EndpointInfo,
+    EndpointsResponse,
+    LogEntry,
+    LogsResponse,
     OverviewResponse,
     PlatformStatus,
     PublicConfig,
 )
 from app.core import assistant as assistant_service
+from app.core.logging import recent_logs
 from app.core.timeutil import now_utc
 
 router = APIRouter()
@@ -62,6 +67,58 @@ def platform_alerts(
 @router.get("/artifacts/{module_id}/{name}", summary="读取结构化产物")
 def platform_artifact(module_id: str, name: str, request: Request) -> dict[str, Any]:
     return request.app.state.artifacts.read(module_id, name)
+
+
+@router.get("/logs", response_model=LogsResponse, summary="后端运行日志（内存缓冲最近 500 条）")
+def platform_logs(
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = Query(
+        default=None, description="最低日志级别过滤"
+    ),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> LogsResponse:
+    now = now_utc()
+    raw = recent_logs(limit=limit, min_level=level)
+    items = [
+        LogEntry(
+            time_utc=entry["time_utc"],
+            level=str(entry["level"]),
+            logger=str(entry["logger"]),
+            message=str(entry["message"]),
+        )
+        for entry in raw
+    ]
+    return LogsResponse(
+        items=items, total=len(items), generated_at_utc=now, as_of_utc=now
+    )
+
+
+_METHOD_ORDER = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4}
+
+
+@router.get("/endpoints", response_model=EndpointsResponse, summary="后端接口清单（接口与日志页展示）")
+def platform_endpoints(request: Request) -> EndpointsResponse:
+    spec = request.app.openapi()
+    items: list[EndpointInfo] = []
+    for path, ops in sorted(spec.get("paths", {}).items()):
+        if not isinstance(ops, dict):
+            continue
+        for method, op in ops.items():
+            key = str(method).upper()
+            if key not in _METHOD_ORDER or not isinstance(op, dict):
+                continue
+            items.append(
+                EndpointInfo(
+                    method=key,
+                    path=str(path),
+                    summary=str(op.get("summary") or ""),
+                    tags=[str(t) for t in (op.get("tags") or [])],
+                )
+            )
+    items.sort(key=lambda i: (i.path, _METHOD_ORDER.get(i.method, 9)))
+    now = now_utc()
+    return EndpointsResponse(
+        items=items, total=len(items), generated_at_utc=now, as_of_utc=now
+    )
 
 
 @router.get(

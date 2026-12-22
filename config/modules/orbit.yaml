@@ -48,7 +48,7 @@ orbit:
     groups: [active, gnss, stations, planet, cubesat, amateur, resource, dmc, education,
              engineering, last-30-days, science, other-comm, military, radar, sar, geodetic,
              x-comm, weather]
-    cache_hours: 2
+    cache_hours: 12   # 群组编目缓存（小时）；慢网络下减少重复下载 7.7MB active 群组
     max_epoch_age_days: 30
     shell_margin_km: 80
 

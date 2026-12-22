@@ -13,7 +13,7 @@ import {
   type TimeRangePreset,
 } from "@/platform/ui";
 import { TimeSeriesChart } from "@/platform/charts";
-import { usePatchContext, usePlatformContext } from "@/platform/context";
+import { usePlatformContext } from "@/platform/context";
 import { useOrbitConjunctions, useOrbitEventDetail, useOrbitOverview } from "../api";
 import { SpaceWeatherPanel } from "../components/SpaceWeatherPanel";
 import { ConjunctionTable } from "../components/ConjunctionTable";
@@ -38,14 +38,27 @@ function windowDaysFromContext(startUtc?: string, endUtc?: string): number {
 
 export default function OrbitPage() {
   const ctx = usePlatformContext();
-  const patch = usePatchContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get("event_id");
   const windowDays = windowDaysFromContext(ctx.startUtc, ctx.endUtc);
 
   const overviewQuery = useOrbitOverview(windowDays, ctx.satelliteId);
-  const conjQuery = useOrbitConjunctions(windowDays);
   const detailQuery = useOrbitEventDetail(eventId);
+
+  // 切换卫星时一次写完 URL（satellite_id + 移除 event_id）：同一个 tick 里连续两次
+  // setSearchParams 时第二次会用旧参数覆盖第一次，导致切换无效
+  const selectSatellite = (value: string | null) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set("satellite_id", value);
+        else next.delete("satellite_id");
+        next.delete("event_id");
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const setEventId = (id: string | null) => {
     setSearchParams(
@@ -69,10 +82,15 @@ export default function OrbitPage() {
     [overview],
   );
   const selectedSatelliteId = ctx.satelliteId ?? overview?.selected_satellite_id;
-  const selectedSatelliteLabel =
-    overview?.satellites?.find((s) => s.satellite_id === selectedSatelliteId)?.name ??
-    selectedSatelliteId ??
-    "—";
+  const selectedOption = overview?.satellites?.find((s) => s.satellite_id === selectedSatelliteId);
+  const selectedSatelliteLabel = selectedOption?.name ?? selectedSatelliteId ?? "—";
+  // 选中主星（01A/01B）时事件表与计数跟随该主星；选中 LEO 参考星时显示全部主星事件
+  const conjunctionSatelliteId =
+    selectedOption?.role === "primary" ? selectedOption.satellite_id : undefined;
+  const conjQuery = useOrbitConjunctions(windowDays, conjunctionSatelliteId);
+  const conjItems = conjQuery.data?.items ?? [];
+  const conjAlertCount = conjItems.filter((e) => e.level !== "blue").length;
+  const conjMonitorCount = conjItems.length - conjAlertCount;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -89,10 +107,7 @@ export default function OrbitPage() {
               style={{ minWidth: 250 }}
               options={satelliteOptions}
               value={selectedSatelliteId}
-              onChange={(value) => {
-                patch({ satellite_id: value ?? null });
-                setEventId(null);
-              }}
+              onChange={(value) => selectSatellite(value ?? null)}
               aria-label="选择卫星"
             />
             <TimeRangePicker presets={PRESETS} />
@@ -136,8 +151,8 @@ export default function OrbitPage() {
               >
                 <TimeSeriesChart spec={data.decay_chart} />
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
-                  切换上方卫星可更新曲线；竖线标注为地磁暴/耀斑事件。主星为 MEO 轨道（大气阻力衰减可忽略），
-                  LEO 参考样本用于展示空间天气–衰减关系。
+                  切换上方卫星可更新曲线：MEO 主星（01A/01B）为未来 N 天 SGP4 轨道高度外推；LEO 参考星为历史 TLE
+                  高度衰减曲线（竖线标注地磁暴/耀斑事件）。
                 </div>
               </SectionCard>
             </div>
@@ -145,16 +160,21 @@ export default function OrbitPage() {
               title="接近事件（TCA 距离初筛）"
               extra={
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  {conjunctionSatelliteId
+                    ? `${selectedOption?.label ?? conjunctionSatelliteId} · `
+                    : "全部主星 · "}
                   窗口 <UtcTime value={data.window.start_utc} /> ~{" "}
-                  <UtcTime value={data.window.end_utc} /> · 告警 {data.alert_event_count} / 监测{" "}
-                  {data.monitor_event_count}
+                  <UtcTime value={data.window.end_utc} /> · 告警 {conjAlertCount} / 监测{" "}
+                  {conjMonitorCount}
                 </span>
               }
             >
               <QueryState
                 query={conjQuery}
                 isEmpty={(d) => (d.items ?? []).length === 0}
-                emptyText="当前时间窗内无接近事件"
+                emptyText={
+                  conjunctionSatelliteId ? "该主星在当前时间窗内无接近事件" : "当前时间窗内无接近事件"
+                }
               >
                 {(list) => <ConjunctionTable events={list.items ?? []} onSelect={setEventId} />}
               </QueryState>

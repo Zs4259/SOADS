@@ -86,3 +86,31 @@ class AlertsResponse(BaseModel):
     generated_at_utc: UtcDateTime
     as_of_utc: UtcDateTime
     counts: AlertCounts
+
+
+class LogEntry(BaseModel):
+    time_utc: UtcDateTime
+    level: str = Field(min_length=1)
+    logger: str = Field(min_length=1)
+    message: str
+
+
+class LogsResponse(BaseModel):
+    items: list[LogEntry]
+    total: int
+    generated_at_utc: UtcDateTime
+    as_of_utc: UtcDateTime
+
+
+class EndpointInfo(BaseModel):
+    method: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    summary: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class EndpointsResponse(BaseModel):
+    items: list[EndpointInfo]
+    total: int
+    generated_at_utc: UtcDateTime
+    as_of_utc: UtcDateTime

@@ -1,14 +1,29 @@
-"""weather 示例模块 service：demo_mode 返回 fixture；真实模式无上游，返回 AppError。"""
+"""气象态势 service：真实模式经 ENV Gateway（8101）取降雨/阵风/短临雨衰，demo_mode 返回确定性 fixture。
 
+数据源（ENV Gateway，地址取平台配置 space_weather_service_url，默认 http://127.0.0.1:8101）：
+- 实况：POST /api/v1/weather/batch（kind=current，字段级混合，阵风由 field_sources 补齐）
+- 24h 预报：POST /api/v1/weather/batch（kind=forecast，sources=open_meteo，步长 60 min）
+- 短临 Ka 雨衰：GET /api/v1/risk/rain-forecast（ITU-R P.838/P.618，30 GHz，最长 6 h）
+- 雷达：与 ENV Gateway /dashboard 同源的 RainViewer 雷达帧/瓦片 + Esri 底图，由本模块后端代理（前端不直连外网）
+"""
 from __future__ import annotations
 
+import json
 import logging
-from datetime import datetime, timedelta
-from threading import Lock
+import math
+import re
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.contracts.alert import Alert
-from app.contracts.common import EntityRef, KpiItem, SourceRef, TimeWindow
+from app.contracts.common import EntityRef, KpiItem, Severity, SourceRef, TimeWindow
 from app.contracts.summary import Finding, Recommendation, SituationSummary
 from app.contracts.visual import (
     ChartAnnotation,
@@ -26,20 +41,39 @@ from app.core.catalog import get_catalog
 from app.core.config import REPO_ROOT, load_yaml
 from app.core.errors import AppError
 from app.core.module import PlatformContext
-from app.core.timeutil import to_utc_z
+from app.core.timeutil import parse_utc, to_utc_z
 
+from . import schemas
 from .fixtures import demo_fixtures as fx
 
 logger = logging.getLogger("soads.weather")
 
-_CACHE_LOCK = Lock()
-_cached_config: dict[str, Any] | None = None
+MODULE_ID = "weather"
+MODULE_TITLE = "气象态势"
+UA = "soads-weather/0.1 (satellite operations prototype)"
 
+_SEV_RANK: dict[str, int] = {"info": 0, "watch": 1, "warning": 2, "critical": 3}
+_SEV_LABEL: dict[str, str] = {"info": "提示", "watch": "关注", "warning": "警告", "critical": "严重"}
+_RADAR_PATH_RE = re.compile(r"^/v2/radar/[0-9a-f]+$")
+
+_CONFIG_LOCK = threading.Lock()
+_cached_config: dict[str, Any] | None = None
+_FETCH_LOCK = threading.Lock()
+_CACHE_LOCK = threading.Lock()
+_SNAPSHOT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_RADAR_LOCK = threading.Lock()
+_RADAR_META: dict[str, tuple[float, dict[str, Any]]] = {}
+_TILE_CACHE: "OrderedDict[tuple[Any, ...], tuple[bytes, str]]" = OrderedDict()
+
+
+# --------------------------------------------------------------------------
+# 配置
+# --------------------------------------------------------------------------
 
 def load_weather_config() -> dict[str, Any]:
-    """读取 config/modules/weather.yaml（阈值不写死在代码里）。"""
+    """读取 config/modules/weather.yaml（阈值/上游参数不写死在代码里）。"""
     global _cached_config
-    with _CACHE_LOCK:
+    with _CONFIG_LOCK:
         if _cached_config is None:
             path = REPO_ROOT / "config" / "modules" / "weather.yaml"
             raw = load_yaml(path) or {}
@@ -51,8 +85,18 @@ def load_weather_config() -> dict[str, Any]:
 def reset_config_cache() -> None:
     """测试用：清空配置缓存。"""
     global _cached_config
-    with _CACHE_LOCK:
+    with _CONFIG_LOCK:
         _cached_config = None
+
+
+def reset_caches() -> None:
+    """测试用：清空配置、结果缓存与雷达缓存。"""
+    reset_config_cache()
+    with _CACHE_LOCK:
+        _SNAPSHOT_CACHE.clear()
+    with _RADAR_LOCK:
+        _RADAR_META.clear()
+        _TILE_CACHE.clear()
 
 
 def thresholds() -> dict[str, float]:
@@ -67,270 +111,1251 @@ def thresholds() -> dict[str, float]:
 
 
 def demo_note() -> str:
-    return str(load_weather_config().get("demo_note", "示例数据，非真实预报"))
+    return str(load_weather_config().get("demo_note", "示例数据，非真实观测或预报"))
 
 
-def require_demo(ctx: PlatformContext) -> None:
-    if not ctx.demo_mode:
-        raise AppError(
-            "UPSTREAM_ERROR",
-            502,
-            "上游数据源不可用",
-            "weather 示例模块未接入真实上游服务，请启用演示模式（SATOPS_DEMO_MODE=1）",
-            retryable=True,
-        )
+def _upstream_cfg() -> dict[str, Any]:
+    return load_weather_config().get("upstream", {}) or {}
 
 
-def window_start(ctx: PlatformContext) -> datetime:
-    """演示数据对齐整点（演示基准时刻 2026-12-21T01:00:00Z）。"""
-    return ctx.now_utc.replace(minute=0, second=0, microsecond=0)
+def _radar_cfg() -> dict[str, Any]:
+    return load_weather_config().get("radar", {}) or {}
 
 
-def _source(ctx: PlatformContext) -> list[SourceRef]:
-    return [SourceRef(name="示例数据", updated_at_utc=window_start(ctx), stale=False)]
+def _forecast_hours() -> int:
+    return int(load_weather_config().get("forecast_hours", 24))
 
 
-def _resolve_station(station_id: str | None) -> tuple[str, str]:
+# --------------------------------------------------------------------------
+# 小工具
+# --------------------------------------------------------------------------
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    f = float(value)
+    return f if math.isfinite(f) else None
+
+
+def _dt(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    try:
+        return parse_utc(value)
+    except Exception:  # noqa: BLE001 - 上游时间字段格式异常时按缺失处理
+        return None
+
+
+def _fmt(value: float | None, digits: int = 1) -> str:
+    return "—" if value is None else f"{value:.{digits}f}"
+
+
+def _max_sev(*values: str) -> Severity:
+    best = "info"
+    for v in values:
+        if _SEV_RANK.get(v, 0) > _SEV_RANK.get(best, 0):
+            best = v
+    return best  # type: ignore[return-value]
+
+
+def rain_severity(rate_mm_h: float | None, th: dict[str, float]) -> Severity:
+    if rate_mm_h is None:
+        return "info"
+    if rate_mm_h >= th.get("rain_rate_critical_mm_h", 25.0):
+        return "critical"
+    if rate_mm_h >= th.get("rain_rate_warning_mm_h", 10.0):
+        return "warning"
+    if rate_mm_h >= th.get("rain_rate_watch_mm_h", 2.5):
+        return "watch"
+    return "info"
+
+
+def gust_severity(gust_ms: float | None, th: dict[str, float]) -> Severity:
+    if gust_ms is None:
+        return "info"
+    if gust_ms >= th.get("wind_gust_critical_ms", 25.0):
+        return "critical"
+    if gust_ms >= th.get("wind_gust_warning_ms", 17.0):
+        return "warning"
+    if gust_ms >= th.get("wind_gust_watch_ms", 10.0):
+        return "watch"
+    return "info"
+
+
+def _resolve_station(station_id: str | None):
     catalog = get_catalog()
-    if station_id is None:
-        station = catalog.get_station(fx.DEMO_STATION_ID) or (
-            catalog.stations()[0] if catalog.stations() else None
-        )
-    else:
+    if station_id:
         station = catalog.get_station(station_id)
         if station is None:
             raise AppError("NOT_FOUND", 404, "站点不存在", f"主数据中不存在站点 {station_id}")
-    if station is None:
+        return station
+    stations = catalog.stations()
+    if not stations:
         raise AppError("MODULE_UNAVAILABLE", 503, "主数据为空", "主数据中没有任何站点")
-    return station.id, station.name
+    return stations[0]
 
 
-def get_demo_series(ctx: PlatformContext, station_id: str | None = None, hours: int = 72) -> ChartSpec:
-    """示例雨衰趋势：单 Y 轴（dB），UTC 时间，hour=12 为 null 断线。"""
-    require_demo(ctx)
-    sid, sname = _resolve_station(station_id)
-    t0 = window_start(ctx)
-    th = thresholds()
-    margin_db = th.get("rain_margin_db", 6.0)
-    points = [
-        ChartPoint(time_utc=t, value=fx.rain_fade_at(h))
-        for h, t in enumerate(fx.hourly_times(t0, hours))
-    ]
-    annotations = []
-    if hours > 2:
-        annotations.append(
-            ChartAnnotation(
-                time_utc=t0 + timedelta(hours=2), label="峰值", severity="warning"
-            )
+def _antenna_counts(station_id: str) -> schemas.AntennaCount:
+    antennas = get_catalog().antennas_of(station_id)
+    ka = sum(1 for a in antennas if a.band == "ka")
+    s_band = sum(1 for a in antennas if a.band == "s")
+    return schemas.AntennaCount(ka=ka, s=s_band, total=len(antennas))
+
+
+def _gateway_base(ctx: PlatformContext) -> str:
+    base = str(getattr(ctx.config, "space_weather_service_url", "") or "").rstrip("/")
+    if not base:
+        raise AppError(
+            "UPSTREAM_ERROR", 502, "上游数据源不可用",
+            "未配置 ENV Gateway 地址（SPACE_WEATHER_SERVICE_URL）", retryable=True,
         )
-    return ChartSpec(
-        chart_id="weather.rain_fade_trend",
-        title=f"未来{hours}小时 Ka 雨衰趋势（30 GHz）",
-        subtitle=f"{sname}（{sid}） · 示例数据",
-        y_axis=YAxis(label="雨衰", unit="dB"),
-        series=[ChartSeries(id="attenuation", label="雨衰", type="line", points=points)],
-        thresholds=[ChartThreshold(value=margin_db, label="链路余量", severity="critical")],
-        annotations=annotations,
+    return base
+
+
+def _gateway_json(
+    ctx: PlatformContext, method: str, url: str, *,
+    params: dict[str, Any] | None = None, body: dict[str, Any] | None = None,
+    timeout: float = 8.0, retries: int = 1,
+) -> dict[str, Any]:
+    """调用 ENV Gateway JSON 接口（超时/有限重试/降级为 AppError；错误信息不含完整 URL）。"""
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            # trust_env=False：本机系统代理会把 127.0.0.1 的 ENV Gateway 请求也转发出去导致 502
+            with httpx.Client(timeout=timeout, headers={"User-Agent": UA}, trust_env=False) as client:
+                if method == "POST":
+                    resp = client.post(url, json=body)
+                else:
+                    resp = client.get(url, params=params)
+            if resp.status_code == 200:
+                payload = resp.json()
+                if isinstance(payload, dict):
+                    return payload
+                last = ValueError("响应结构不合法")
+            elif resp.status_code in (400, 422):
+                logger.warning("ENV Gateway 拒绝请求：%s status=%s", url.split("/api/")[-1], resp.status_code)
+                raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "ENV Gateway 拒绝了气象数据请求", retryable=False)
+            else:
+                last = RuntimeError(f"HTTP {resp.status_code}")
+        except AppError:
+            raise
+        except httpx.TimeoutException as exc:
+            last = exc
+            if attempt >= retries:
+                logger.warning("ENV Gateway 请求超时：%s", url.split("/api/")[-1])
+                raise AppError(
+                    "UPSTREAM_TIMEOUT", 504, "上游数据源超时",
+                    "ENV Gateway 气象数据请求超时，请稍后重试", retryable=True,
+                ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            last = exc
+            if isinstance(exc, httpx.ConnectError):
+                break  # 连接被拒绝/不可达，重试无意义，尽快降级
+        if attempt < retries:
+            time.sleep(0.3 * (attempt + 1))
+    logger.warning("ENV Gateway 请求失败：%s error=%s", url.split("/api/")[-1], type(last).__name__)
+    raise AppError(
+        "UPSTREAM_ERROR", 502, "上游数据源不可用",
+        "ENV Gateway 气象数据获取失败，请稍后重试", retryable=True,
     )
 
 
-def get_station_status(ctx: PlatformContext) -> MapSpec:
-    """示例站点状态地图：坐标与名称全部来自主数据。"""
-    require_demo(ctx)
-    markers: list[MapMarker] = []
+# --------------------------------------------------------------------------
+# 快照：演示 fixture / 真实 ENV Gateway 抓取 + 缓存
+# --------------------------------------------------------------------------
+
+def build_demo_snapshot(ctx: PlatformContext) -> dict[str, Any]:
+    t0 = ctx.now_utc.replace(minute=0, second=0, microsecond=0)
+    hours = _forecast_hours()
+    stations: dict[str, Any] = {}
+    for st in get_catalog().stations():
+        stations[st.id] = {
+            "current": fx.demo_current(st.id, t0),
+            "forecast": fx.demo_forecast(st.id, t0, hours),
+        }
+    return {
+        "demo_mode": True,
+        "generated_at_utc": to_utc_z(ctx.now_utc),
+        "as_of_utc": to_utc_z(ctx.now_utc),
+        "degraded": False,
+        "warnings": [],
+        "current_sources": ["示例数据"],
+        "gust_fill_sources": [],
+        "forecast_sources": ["示例数据"],
+        "stations": stations,
+    }
+
+
+def _source_label(src: Any) -> str | None:
+    if isinstance(src, dict):
+        for key in ("id", "model_name"):
+            value = src.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return None
+    return str(src) if isinstance(src, str) and src else None
+
+
+def _clean_now(data: dict[str, Any], fallback_ts: datetime) -> dict[str, Any]:
+    field_sources = data.get("field_sources") if isinstance(data.get("field_sources"), dict) else {}
+    return {
+        "observed_at": data.get("observed_at"),
+        "fetched_at": data.get("fetched_at") or to_utc_z(fallback_ts),
+        "precip_rate_mm_h": _num(data.get("precip_rate_mm_h")),
+        "precip_type": data.get("precip_type") if isinstance(data.get("precip_type"), str) else None,
+        "wind_speed_ms": _num(data.get("wind_speed_ms")),
+        "wind_gust_ms": _num(data.get("wind_gust_ms")),
+        "wind_dir_deg": _num(data.get("wind_dir_deg")),
+        "temperature_c": _num(data.get("temperature_c")),
+        "freezing_level_m_asl": _num(data.get("freezing_level_m_asl")),
+        "cloud_cover_pct": _num(data.get("cloud_cover_pct")),
+        "source": _source_label(data.get("source")),
+        "field_sources": {str(k): str(v) for k, v in field_sources.items()},
+    }
+
+
+def _clean_forecast(data: dict[str, Any], fallback_ts: datetime) -> dict[str, Any]:
+    points: list[dict[str, Any]] = []
+    for p in data.get("points") or []:
+        if not isinstance(p, dict):
+            continue
+        valid_at = _dt(p.get("valid_at"))
+        if valid_at is None:
+            continue
+        points.append(
+            {
+                "valid_at": to_utc_z(valid_at),
+                "precip_rate_mm_h": _num(p.get("precip_rate_mm_h")),
+                "precip_probability_pct": _num(p.get("precip_probability_pct")),
+                "wind_speed_ms": _num(p.get("wind_speed_ms")),
+                "wind_gust_ms": _num(p.get("wind_gust_ms")),
+                "temperature_c": _num(p.get("temperature_c")),
+                "freezing_level_m_asl": _num(p.get("freezing_level_m_asl")),
+            }
+        )
+    points.sort(key=lambda x: x["valid_at"])
+    return {
+        "issued_at": data.get("issued_at"),
+        "fetched_at": data.get("fetched_at") or to_utc_z(fallback_ts),
+        "step_minutes": int(data.get("step_minutes") or 60),
+        "source": _source_label(data.get("source")),
+        "points": points,
+    }
+
+
+def _batch_items(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    data = (payload or {}).get("data")
+    return [it for it in data if isinstance(it, dict)] if isinstance(data, list) else []
+
+
+def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
+    """真实模式：并发调用 ENV Gateway 批查询（实况 + 24h 预报），失败抛 AppError。"""
+    cfg = load_weather_config()
+    up = _upstream_cfg()
+    base = _gateway_base(ctx)
+    stations = get_catalog().stations()
+    if not stations:
+        raise AppError("MODULE_UNAVAILABLE", 503, "主数据为空", "主数据中没有任何站点")
+    now = ctx.now_utc
+    timeout = float(up.get("timeout_s", 8.0))
+    retries = int(up.get("retries", 1))
+    hours = _forecast_hours()
+    step = int(up.get("forecast_step_minutes", 60))
+    sources = [s.strip() for s in str(up.get("forecast_sources", "open_meteo")).split(",") if s.strip()]
+    pts = [{"id": st.id, "lat": st.lat_deg, "lon": st.lon_deg, "name": st.name} for st in stations]
+    url = base + "/api/v1/weather/batch"
+
+    def _current() -> dict[str, Any]:
+        return _gateway_json(
+            ctx, "POST", url,
+            body={"kind": "current", "points": pts, "fill_missing": True},
+            timeout=timeout, retries=retries,
+        )
+
+    def _forecast() -> dict[str, Any]:
+        return _gateway_json(
+            ctx, "POST", url,
+            body={
+                "kind": "forecast", "points": pts, "minutes": hours * 60,
+                "step_minutes": step, "sources": sources,
+            },
+            timeout=timeout, retries=retries,
+        )
+
+    warnings: list[str] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_cur, f_fc = pool.submit(_current), pool.submit(_forecast)
+        cur_payload: dict[str, Any] | None = None
+        fc_payload: dict[str, Any] | None = None
+        cur_err: AppError | None = None
+        fc_err: AppError | None = None
+        try:
+            cur_payload = f_cur.result()
+        except AppError as exc:
+            cur_err = exc
+        try:
+            fc_payload = f_fc.result()
+        except AppError as exc:
+            fc_err = exc
+    if cur_payload is None and fc_payload is None:
+        raise cur_err or fc_err or AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "气象数据获取失败", retryable=True)
+    if cur_err is not None:
+        warnings.append(f"实况获取失败：{cur_err.detail}")
+    if fc_err is not None:
+        warnings.append(f"预报获取失败：{fc_err.detail}")
+
+    cur_by_id: dict[str, dict[str, Any] | None] = {}
+    for item in _batch_items(cur_payload):
+        sid = str(item.get("id") or "")
+        if not sid:
+            continue
+        data = item.get("data")
+        cur_by_id[sid] = _clean_now(data, now) if isinstance(data, dict) and not item.get("error") else None
+    fc_by_id: dict[str, dict[str, Any] | None] = {}
+    for item in _batch_items(fc_payload):
+        sid = str(item.get("id") or "")
+        if not sid:
+            continue
+        data = item.get("data")
+        fc_by_id[sid] = _clean_forecast(data, now) if isinstance(data, dict) and not item.get("error") else None
+
+    stations_out: dict[str, Any] = {}
+    for st in stations:
+        cur = cur_by_id.get(st.id)
+        fc = fc_by_id.get(st.id)
+        if cur is None and fc is None:
+            warnings.append(f"{st.name}：无实况与预报数据")
+        stations_out[st.id] = {"current": cur, "forecast": fc}
+
+    current_sources = sorted({c["source"] for c in cur_by_id.values() if c and c.get("source")})
+    gust_sources = sorted(
+        {
+            str((c.get("field_sources") or {}).get("wind_gust_ms"))
+            for c in cur_by_id.values()
+            if c and (c.get("field_sources") or {}).get("wind_gust_ms")
+        }
+    )
+    forecast_sources = sorted({f["source"] for f in fc_by_id.values() if f and f.get("source")})
+    degraded = bool(warnings) or bool(((cur_payload or {}).get("meta") or {}).get("degraded")) or bool(
+        ((fc_payload or {}).get("meta") or {}).get("degraded")
+    )
+    return {
+        "demo_mode": False,
+        "generated_at_utc": to_utc_z(now),
+        "as_of_utc": to_utc_z(now),
+        "degraded": degraded,
+        "warnings": warnings,
+        "current_sources": current_sources,
+        "gust_fill_sources": gust_sources,
+        "forecast_sources": forecast_sources,
+        "forecast_step_minutes": step,
+        "stations": stations_out,
+    }
+
+
+def _cache_key(ctx: PlatformContext) -> str:
+    return f"{getattr(ctx.config, 'space_weather_service_url', '')}|{Path(ctx.config.data_dir)}"
+
+
+def _persist_path(ctx: PlatformContext) -> Path:
+    return Path(ctx.config.data_dir) / "weather" / "last_snapshot.json"
+
+
+def _persist_snapshot(ctx: PlatformContext, snapshot: dict[str, Any]) -> None:
+    try:
+        path = _persist_path(ctx)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snapshot, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        tmp.replace(path)
+    except Exception as exc:  # noqa: BLE001 - 落盘失败不影响响应
+        logger.warning("持久化 weather 最近结果失败：%s", type(exc).__name__)
+
+
+def _load_persisted(ctx: PlatformContext) -> dict[str, Any] | None:
+    path = _persist_path(ctx)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _age_seconds(snapshot: dict[str, Any], now: datetime) -> float | None:
+    gen = _dt(snapshot.get("generated_at_utc")) or _dt(snapshot.get("as_of_utc"))
+    return abs((now - gen).total_seconds()) if gen else None
+
+
+def get_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool]:
+    """返回 (snapshot, stale)。演示模式走 fixture；真实模式缓存 + 单飞抓取，失败时回退上次结果。"""
+    if ctx.demo_mode:
+        return build_demo_snapshot(ctx), False
+    up = _upstream_cfg()
+    ttl = float(up.get("cache_ttl_s", 300))
+    stale_after = float(up.get("stale_after_s", 1800))
+    key = _cache_key(ctx)
+    with _CACHE_LOCK:
+        entry = _SNAPSHOT_CACHE.get(key)
+    if entry is not None and (time.monotonic() - entry[0]) <= ttl:
+        return entry[1], False
+    with _FETCH_LOCK:
+        with _CACHE_LOCK:
+            entry = _SNAPSHOT_CACHE.get(key)
+        if entry is not None and (time.monotonic() - entry[0]) <= ttl:
+            return entry[1], False
+        fallback = entry[1] if entry else _load_persisted(ctx)
+        if entry is None and fallback is not None:
+            age = _age_seconds(fallback, ctx.now_utc)
+            if age is not None and -60 <= age <= ttl:
+                with _CACHE_LOCK:
+                    _SNAPSHOT_CACHE[key] = (time.monotonic(), fallback)
+                return fallback, age > stale_after
+        try:
+            snapshot = fetch_real_snapshot(ctx)
+        except AppError:
+            if fallback is not None:
+                logger.warning("weather 上游失败，返回上次结果（陈旧）")
+                return fallback, True
+            raise
+        with _CACHE_LOCK:
+            _SNAPSHOT_CACHE[key] = (time.monotonic(), snapshot)
+        _persist_snapshot(ctx, snapshot)
+        return snapshot, False
+
+
+def get_cached_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool] | None:
+    """summary/alerts 用：只读缓存/已落盘结果，不主动抓取。"""
+    if ctx.demo_mode:
+        return build_demo_snapshot(ctx), False
+    key = _cache_key(ctx)
+    with _CACHE_LOCK:
+        entry = _SNAPSHOT_CACHE.get(key)
+    snapshot = entry[1] if entry else _load_persisted(ctx)
+    if snapshot is None:
+        return None
+    stale_after = float(_upstream_cfg().get("stale_after_s", 1800))
+    age = _age_seconds(snapshot, ctx.now_utc)
+    return snapshot, bool(age is not None and age > stale_after)
+
+
+# --------------------------------------------------------------------------
+# 视图映射
+# --------------------------------------------------------------------------
+
+def _source_refs(ctx: PlatformContext, snapshot: dict[str, Any], stale: bool) -> list[SourceRef]:
+    as_of = _dt(snapshot.get("as_of_utc")) or ctx.now_utc
+    if snapshot.get("demo_mode"):
+        return [SourceRef(name="示例数据", updated_at_utc=as_of, stale=False)]
+    refs: list[SourceRef] = []
+    cur_sources = [str(s) for s in (snapshot.get("current_sources") or []) if s]
+    if cur_sources:
+        refs.append(
+            SourceRef(
+                name=f"ENV Gateway 气象实况（{' / '.join(cur_sources)}）",
+                updated_at_utc=as_of,
+                stale=stale,
+            )
+        )
+    fc_sources = [str(s) for s in (snapshot.get("forecast_sources") or []) if s]
+    if fc_sources:
+        refs.append(
+            SourceRef(
+                name=f"ENV Gateway {_forecast_hours()}h 预报（{' / '.join(fc_sources)}）",
+                updated_at_utc=as_of,
+                stale=stale,
+            )
+        )
+    return refs
+
+
+def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schemas.StationWeather]:
+    th = thresholds()
+    raw_stations = snapshot.get("stations") or {}
+    out: list[schemas.StationWeather] = []
     for station in get_catalog().stations():
-        severity, status_label = fx.station_severity(station.id)
-        markers.append(
-            MapMarker(
-                id=station.id,
-                kind="station",
-                label=station.name,
+        raw = raw_stations.get(station.id) or {}
+        cur = raw.get("current") or {}
+        fc = raw.get("forecast") or {}
+        rain = _num(cur.get("precip_rate_mm_h"))
+        gust = _num(cur.get("wind_gust_ms"))
+        fc_points = fc.get("points") or []
+
+        def _peak(field: str) -> tuple[float | None, datetime | None]:
+            best_v: float | None = None
+            best_t: datetime | None = None
+            for p in fc_points:
+                v = _num(p.get(field))
+                t = _dt(p.get("valid_at"))
+                if v is None or t is None:
+                    continue
+                if best_v is None or v > best_v:
+                    best_v, best_t = v, t
+            return best_v, best_t
+
+        fc_rain, fc_rain_at = _peak("precip_rate_mm_h")
+        fc_gust, fc_gust_at = _peak("wind_gust_ms")
+        severity = _max_sev(
+            rain_severity(rain, th),
+            gust_severity(gust, th),
+            rain_severity(fc_rain, th),
+            gust_severity(fc_gust, th),
+        )
+        source_name = cur.get("source")
+        gust_source = (cur.get("field_sources") or {}).get("wind_gust_ms") or source_name
+        status_label = f"降雨 {_fmt(rain)} mm/h · 阵风 {_fmt(gust)} m/s"
+        out.append(
+            schemas.StationWeather(
+                station_id=station.id,
+                name=station.name,
                 lat_deg=station.lat_deg,
                 lon_deg=station.lon_deg,
-                severity=severity,  # type: ignore[arg-type]
+                alt_m=station.alt_m,
+                region=station.region,
+                antennas=_antenna_counts(station.id),
+                observed_at_utc=_dt(cur.get("observed_at")),
+                precip_rate_mm_h=rain,
+                wind_gust_ms=gust,
+                wind_speed_ms=_num(cur.get("wind_speed_ms")),
+                temperature_c=_num(cur.get("temperature_c")),
+                precip_type=cur.get("precip_type") if isinstance(cur.get("precip_type"), str) else None,
+                source_name=str(source_name) if source_name else None,
+                gust_source_name=str(gust_source) if gust_source else None,
+                rain_severity=rain_severity(rain, th),
+                gust_severity=gust_severity(gust, th),
+                severity=severity,
                 status_label=status_label,
-                detail="示例数据，非真实观测",
+                forecast_max_rain_mm_h=fc_rain,
+                forecast_max_rain_at_utc=fc_rain_at,
+                forecast_max_gust_ms=fc_gust,
+                forecast_max_gust_at_utc=fc_gust_at,
+                forecast_source_name=str(fc.get("source")) if fc.get("source") else None,
+            )
+        )
+    return out
+
+
+def _map_spec(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.StationWeather]) -> MapSpec:
+    demo = bool(snapshot.get("demo_mode"))
+    hours = _forecast_hours()
+    markers: list[MapMarker] = []
+    for st in items:
+        detail = (
+            f"实况 {_fmt(st.precip_rate_mm_h)} mm/h · 阵风 {_fmt(st.wind_gust_ms)} m/s"
+            f"（{st.source_name or '—'}）｜{hours}h 峰值 降雨 {_fmt(st.forecast_max_rain_mm_h)} mm/h · "
+            f"阵风 {_fmt(st.forecast_max_gust_ms)} m/s"
+        )
+        if demo:
+            detail += "｜示例数据"
+        markers.append(
+            MapMarker(
+                id=st.station_id,
+                kind="station",
+                label=st.name,
+                lat_deg=st.lat_deg,
+                lon_deg=st.lon_deg,
+                severity=st.severity,
+                status_label=st.status_label,
+                detail=detail,
             )
         )
     return MapSpec(
         map_id="weather.station_status",
-        title="地面站与天线状态",
-        subtitle="示例数据",
+        title="地面站降雨与阵风态势",
+        subtitle=("示例数据（非真实观测）" if demo else f"ENV Gateway 实况 + {hours}h 预报峰值"),
         markers=markers,
         legend=[
             MapLegendItem(severity="info", label="正常"),
             MapLegendItem(severity="watch", label="关注"),
-            MapLegendItem(severity="warning", label="受雨衰影响"),
+            MapLegendItem(severity="warning", label="警告"),
+            MapLegendItem(severity="critical", label="严重"),
         ],
     )
 
 
-def ensure_demo_artifact(ctx: PlatformContext) -> None:
-    """首次聚合摘要时写入一份演示产物 var/artifacts/weather/station_risk.json。"""
-    if not ctx.demo_mode:
-        return
+def _alerts(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.StationWeather]) -> list[Alert]:
+    """由同一份快照生成降雨/阵风告警（实况与 24h 预报峰值取较严重者）。"""
+    th = thresholds()
+    demo = bool(snapshot.get("demo_mode"))
+    now = ctx.now_utc
+    hours = _forecast_hours()
+    end = now + timedelta(hours=hours)
+    sources = _source_refs(ctx, snapshot, stale=False)
+    tag = "（示例）" if demo else ""
+    out: list[Alert] = []
+    catalog = get_catalog()
+    for st in items:
+        antennas = catalog.antennas_of(st.station_id)
+        ka = [a for a in antennas if a.band == "ka"]
+        rain_entities = [EntityRef(type="station", id=st.station_id)] + [
+            EntityRef(type="antenna", id=a.id) for a in ka[:2]
+        ]
+        gust_entities = [EntityRef(type="station", id=st.station_id)] + [
+            EntityRef(type="antenna", id=a.id) for a in antennas[:2]
+        ]
+        deep_link = (
+            f"/m/weather?station_id={st.station_id}&start_utc={to_utc_z(now)}&end_utc={to_utc_z(end)}"
+        )
+        # 降雨（实况 + 24h 预报峰值）
+        cur_rain = st.precip_rate_mm_h
+        fc_rain = st.forecast_max_rain_mm_h
+        peak_rain = max([v for v in (cur_rain, fc_rain) if v is not None], default=None)
+        rain_sev = rain_severity(peak_rain, th)
+        if rain_sev != "info" and peak_rain is not None:
+            from_forecast = fc_rain is not None and (cur_rain is None or fc_rain > cur_rain)
+            peak_at = st.forecast_max_rain_at_utc if from_forecast and st.forecast_max_rain_at_utc else now
+            valid_to = max(peak_at + timedelta(hours=1), now + timedelta(hours=1))
+            out.append(
+                Alert(
+                    id=f"weather:rain-rate:{st.station_id}",
+                    module_id=MODULE_ID,
+                    severity=rain_sev,
+                    title=f"{st.name}站降雨达到{_SEV_LABEL[rain_sev]}阈值（{peak_rain:.1f} mm/h）{tag}",
+                    description=(
+                        f"{'预计' if from_forecast else '当前'}降雨率 {peak_rain:.2f} mm/h"
+                        f"（关注≥{th.get('rain_rate_watch_mm_h', 2.5):g} / 警告≥{th.get('rain_rate_warning_mm_h', 10):g} / "
+                        f"严重≥{th.get('rain_rate_critical_mm_h', 25):g} mm/h），Ka 频段雨衰风险升高。"
+                        f"数据来源：{'示例数据' if demo else 'ENV Gateway 气象实况与 24h 预报'}。"
+                    ),
+                    raised_at_utc=now,
+                    valid_from_utc=now,
+                    valid_to_utc=valid_to,
+                    entities=rain_entities,
+                    metrics={
+                        "precip_rate_mm_h": round(peak_rain, 3),
+                        "threshold_watch_mm_h": th.get("rain_rate_watch_mm_h", 2.5),
+                        "threshold_warning_mm_h": th.get("rain_rate_warning_mm_h", 10.0),
+                        "threshold_critical_mm_h": th.get("rain_rate_critical_mm_h", 25.0),
+                    },
+                    sources=sources,
+                    deep_link=deep_link,
+                )
+            )
+        # 阵风（实况 + 24h 预报峰值）
+        cur_gust = st.wind_gust_ms
+        fc_gust = st.forecast_max_gust_ms
+        peak_gust = max([v for v in (cur_gust, fc_gust) if v is not None], default=None)
+        gust_sev = gust_severity(peak_gust, th)
+        if gust_sev != "info" and peak_gust is not None:
+            from_forecast = fc_gust is not None and (cur_gust is None or fc_gust > cur_gust)
+            peak_at = st.forecast_max_gust_at_utc if from_forecast and st.forecast_max_gust_at_utc else now
+            valid_to = max(peak_at + timedelta(hours=1), now + timedelta(hours=1))
+            gust_src = st.gust_source_name or "—"
+            gust_source_text = (
+                "示例数据" if demo
+                else f"ENV Gateway 气象实况（阵风 {gust_src}）与 24h 预报"
+            )
+            out.append(
+                Alert(
+                    id=f"weather:wind-gust:{st.station_id}",
+                    module_id=MODULE_ID,
+                    severity=gust_sev,
+                    title=f"{st.name}站阵风达到{_SEV_LABEL[gust_sev]}阈值（{peak_gust:.1f} m/s）{tag}",
+                    description=(
+                        f"{'预计' if from_forecast else '当前'}阵风 {peak_gust:.2f} m/s"
+                        f"（关注≥{th.get('wind_gust_watch_ms', 10):g} / 警告≥{th.get('wind_gust_warning_ms', 17):g} / "
+                        f"严重≥{th.get('wind_gust_critical_ms', 25):g} m/s），请按天线防风规程评估收藏。"
+                        f"数据来源：{gust_source_text}。"
+                    ),
+                    raised_at_utc=now,
+                    valid_from_utc=now,
+                    valid_to_utc=valid_to,
+                    entities=gust_entities,
+                    metrics={
+                        "wind_gust_ms": round(peak_gust, 3),
+                        "threshold_watch_ms": th.get("wind_gust_watch_ms", 10.0),
+                        "threshold_warning_ms": th.get("wind_gust_warning_ms", 17.0),
+                        "threshold_critical_ms": th.get("wind_gust_critical_ms", 25.0),
+                    },
+                    sources=sources,
+                    deep_link=deep_link,
+                )
+            )
+    order = {"critical": 0, "warning": 1, "watch": 2, "info": 3}
+    out.sort(key=lambda a: (order.get(a.severity, 9), a.id))
+    return out
+
+
+def _kpis(items: list[schemas.StationWeather], alerts: list[Alert]) -> list[KpiItem]:
+    th = thresholds()
+    hours = _forecast_hours()
+
+    def _best(attr: str) -> tuple[float | None, schemas.StationWeather | None]:
+        cands = [(getattr(s, attr), s) for s in items if getattr(s, attr) is not None]
+        if not cands:
+            return None, None
+        value, station = max(cands, key=lambda x: x[0])
+        return float(value), station
+
+    max_gust, gust_st = _best("wind_gust_ms")
+    max_rain, rain_st = _best("precip_rate_mm_h")
+    fc_gust, fcg_st = _best("forecast_max_gust_ms")
+    fc_rain, fcr_st = _best("forecast_max_rain_mm_h")
+    affected = [s for s in items if s.severity != "info"]
+    affected_sev: Severity = "info"
+    for s in affected:
+        affected_sev = _max_sev(affected_sev, s.severity)
+    alert_sev: Severity = "info"
+    for a in alerts:
+        alert_sev = _max_sev(alert_sev, a.severity)
+    return [
+        KpiItem(
+            key="max_wind_gust", label="最大阵风（实况）",
+            value=round(max_gust, 1) if max_gust is not None else None, unit="m/s",
+            severity=gust_severity(max_gust, th),
+            hint=(
+                f"{gust_st.name}站 · 关注≥{th.get('wind_gust_watch_ms', 10):g} / 警告≥{th.get('wind_gust_warning_ms', 17):g} m/s"
+                if gust_st else "无数据"
+            ),
+        ),
+        KpiItem(
+            key="max_precip_rate", label="最大降雨率（实况）",
+            value=round(max_rain, 2) if max_rain is not None else None, unit="mm/h",
+            severity=rain_severity(max_rain, th),
+            hint=(
+                f"{rain_st.name}站 · 关注≥{th.get('rain_rate_watch_mm_h', 2.5):g} / 警告≥{th.get('rain_rate_warning_mm_h', 10):g} mm/h"
+                if rain_st else "无数据"
+            ),
+        ),
+        KpiItem(
+            key="forecast_max_gust", label=f"{hours}h 最大阵风（预报）",
+            value=round(fc_gust, 1) if fc_gust is not None else None, unit="m/s",
+            severity=gust_severity(fc_gust, th),
+            hint=f"{fcg_st.name}站 · ENV Gateway {hours}h 预报" if fcg_st else "无数据",
+        ),
+        KpiItem(
+            key="forecast_max_rain", label=f"{hours}h 最大降雨（预报）",
+            value=round(fc_rain, 2) if fc_rain is not None else None, unit="mm/h",
+            severity=rain_severity(fc_rain, th),
+            hint=f"{fcr_st.name}站 · ENV Gateway {hours}h 预报" if fcr_st else "无数据",
+        ),
+        KpiItem(
+            key="affected_stations", label="受影响站点（≥关注）",
+            value=len(affected), unit="个", severity=affected_sev,
+            hint=f"共 {len(items)} 站，阈值见 config/modules/weather.yaml",
+        ),
+        KpiItem(
+            key="alert_count", label="当前有效告警",
+            value=len(alerts), unit="条", severity=alert_sev,
+            hint="降雨/阵风告警（实况与预报峰值）",
+        ),
+    ]
+
+
+def get_overview(ctx: PlatformContext) -> schemas.WeatherOverview:
+    snapshot, stale = get_snapshot(ctx)
+    demo = bool(snapshot.get("demo_mode"))
+    now = ctx.now_utc
+    hours = _forecast_hours()
+    items = _station_views(ctx, snapshot)
+    alerts = _alerts(ctx, snapshot, items)
+    _ensure_artifact(ctx, snapshot, items)
+    radar_cfg = _radar_cfg()
+    radar_available = bool(not demo and str(radar_cfg.get("meta_url", "")).strip())
+    notes_parts: list[str] = []
+    if demo:
+        notes_parts.append(demo_note())
+    else:
+        notes_parts.extend(str(w) for w in (snapshot.get("warnings") or []))
+        if stale:
+            notes_parts.append("结果已陈旧，显示上次抓取的数据")
+    return schemas.WeatherOverview(
+        generated_at_utc=_dt(snapshot.get("generated_at_utc")) or now,
+        as_of_utc=_dt(snapshot.get("as_of_utc")) or now,
+        window=TimeWindow(start_utc=now, end_utc=now + timedelta(hours=hours)),
+        forecast_hours=hours,
+        demo_mode=demo,
+        stale=stale,
+        degraded=bool(snapshot.get("degraded")),
+        kpis=_kpis(items, alerts),
+        stations=items,
+        map=_map_spec(ctx, snapshot, items),
+        alert_count=len(alerts),
+        radar_available=radar_available,
+        sources=_source_refs(ctx, snapshot, stale),
+        notes="；".join(p for p in notes_parts if p) or None,
+    )
+
+
+# --------------------------------------------------------------------------
+# 趋势（ChartSpec）
+# --------------------------------------------------------------------------
+
+def _clean_points(raw_points: list[tuple[datetime, float | None]]) -> list[ChartPoint]:
+    points: list[ChartPoint] = []
+    for t, v in raw_points:
+        if points and t <= points[-1].time_utc:
+            continue
+        points.append(ChartPoint(time_utc=t, value=round(v, 2) if v is not None else None))
+    return points
+
+
+def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> ChartSpec:
+    station = _resolve_station(station_id)
+    cfg = load_weather_config()
+    th = thresholds()
+    up = _upstream_cfg()
+    hours = _forecast_hours()
+    if metric in ("rain_rate", "wind_gust"):
+        snapshot, stale = get_snapshot(ctx)
+        demo = bool(snapshot.get("demo_mode"))
+        raw = ((snapshot.get("stations") or {}).get(station.id) or {})
+        forecast = raw.get("forecast") or {}
+        field = "precip_rate_mm_h" if metric == "rain_rate" else "wind_gust_ms"
+        pts_raw: list[tuple[datetime, float | None]] = []
+        for p in forecast.get("points") or []:
+            t = _dt(p.get("valid_at"))
+            if t is not None:
+                pts_raw.append((t, _num(p.get(field))))
+        points = _clean_points(pts_raw)
+        if metric == "rain_rate":
+            title = f"未来{hours}小时降雨率预报"
+            y_axis = YAxis(label="降雨率", unit="mm/h")
+            chart_thresholds = [
+                ChartThreshold(value=th.get("rain_rate_watch_mm_h", 2.5), label="关注", severity="watch"),
+                ChartThreshold(value=th.get("rain_rate_warning_mm_h", 10.0), label="警告", severity="warning"),
+                ChartThreshold(value=th.get("rain_rate_critical_mm_h", 25.0), label="严重", severity="critical"),
+            ]
+            series_label = "降雨率"
+            sev_of = lambda v: rain_severity(v, th)  # noqa: E731
+        else:
+            title = f"未来{hours}小时阵风预报"
+            y_axis = YAxis(label="阵风", unit="m/s")
+            chart_thresholds = [
+                ChartThreshold(value=th.get("wind_gust_watch_ms", 10.0), label="关注", severity="watch"),
+                ChartThreshold(value=th.get("wind_gust_warning_ms", 17.0), label="警告", severity="warning"),
+                ChartThreshold(value=th.get("wind_gust_critical_ms", 25.0), label="严重", severity="critical"),
+            ]
+            series_label = "阵风"
+            sev_of = lambda v: gust_severity(v, th)  # noqa: E731
+        annotations: list[ChartAnnotation] = []
+        valued = [(p.value, p.time_utc) for p in points if p.value is not None]
+        if valued:
+            peak_v, peak_t = max(valued, key=lambda x: x[0])
+            annotations.append(ChartAnnotation(time_utc=peak_t, label=f"峰值 {peak_v:.1f}", severity=sev_of(peak_v)))
+        src = forecast.get("source") or "—"
+        subtitle = (
+            f"{station.name}（{station.id}） · 示例数据"
+            if demo
+            else f"{station.name}（{station.id}） · ENV Gateway {hours}h 预报（{src}）"
+        )
+        if stale and not demo:
+            subtitle += " · 上次结果"
+        return ChartSpec(
+            chart_id=f"weather.{metric}",
+            title=title,
+            subtitle=subtitle,
+            y_axis=y_axis,
+            series=[ChartSeries(id=metric, label=series_label, type="line", points=points)],
+            thresholds=chart_thresholds,
+            annotations=annotations,
+        )
+    if metric == "rain_fade":
+        minutes = int(up.get("rain_fade_minutes", 360))
+        step = 60
+        if ctx.demo_mode:
+            t0 = ctx.now_utc.replace(minute=0, second=0, microsecond=0)
+            raw_fade = fx.demo_rain_fade(station.id, t0, max(1, minutes // 60))
+            subtitle = f"{station.name}（{station.id}） · 示例数据"
+        else:
+            base = _gateway_base(ctx)
+            payload = _gateway_json(
+                ctx, "GET", base + "/api/v1/risk/rain-forecast",
+                params={
+                    "lat": station.lat_deg,
+                    "lon": station.lon_deg,
+                    "minutes": minutes,
+                    "step": step,
+                    "station_altitude_m_asl": station.alt_m if station.alt_m is not None else 0.0,
+                    "elevation_deg": float(up.get("rain_fade_elevation_deg", 30.0)),
+                    "frequencies": str(up.get("rain_fade_frequencies", "20,30")),
+                    "sources": str(up.get("rain_fade_sources", "open_meteo")),
+                },
+                timeout=float(up.get("timeout_s", 8.0)),
+                retries=int(up.get("retries", 1)),
+            )
+            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            raw_fade = []
+            fade_warnings: list[str] = []
+            for p in data.get("points") or []:
+                if not isinstance(p, dict):
+                    continue
+                att: float | None = None
+                ra = p.get("rain_attenuation") if isinstance(p.get("rain_attenuation"), dict) else {}
+                for band in ra.get("bands") or []:
+                    if isinstance(band, dict) and abs((_num(band.get("frequency_ghz")) or 0.0) - 30.0) < 0.01:
+                        att = _num(band.get("attenuation_db"))
+                        break
+                for w in ra.get("warnings") or []:
+                    if isinstance(w, str) and w and w not in fade_warnings:
+                        fade_warnings.append(w)
+                raw_fade.append({"valid_at": p.get("valid_at"), "attenuation_db_30ghz": att})
+            subtitle = f"{station.name}（{station.id}） · ENV Gateway 短临雨衰（ITU-R P.838/P.618，30 GHz）"
+            if fade_warnings:
+                subtitle += " · " + "；".join(fade_warnings[:2])
+        pts_raw = []
+        for p in raw_fade:
+            t = _dt(p.get("valid_at"))
+            if t is not None:
+                pts_raw.append((t, _num(p.get("attenuation_db_30ghz"))))
+        points = _clean_points(pts_raw)
+        margin = float(th.get("rain_margin_db", 6.0))
+        annotations = []
+        valued = [(p.value, p.time_utc) for p in points if p.value is not None]
+        if valued:
+            peak_v, peak_t = max(valued, key=lambda x: x[0])
+            if peak_v > 0.0:
+                annotations.append(
+                    ChartAnnotation(
+                        time_utc=peak_t,
+                        label=f"峰值 {peak_v:.1f} dB",
+                        severity="critical" if peak_v >= margin else "warning",
+                    )
+                )
+        return ChartSpec(
+            chart_id="weather.rain_fade",
+            title=f"未来{max(1, minutes // 60)}小时 Ka 雨衰预报（30 GHz）",
+            subtitle=subtitle,
+            y_axis=YAxis(label="雨衰", unit="dB"),
+            series=[ChartSeries(id="attenuation", label="雨衰", type="line", points=points)],
+            thresholds=[ChartThreshold(value=margin, label="链路余量", severity="critical")],
+            annotations=annotations,
+        )
+    raise AppError("BAD_REQUEST", 400, "参数不合法", "metric 仅支持 rain_rate / wind_gust / rain_fade")
+
+
+# --------------------------------------------------------------------------
+# 雷达代理（RainViewer 帧/瓦片 + Esri 底图；与 ENV Gateway 看板雷达视图同源）
+# --------------------------------------------------------------------------
+
+def _http_get_bytes(url: str, timeout: float, retries: int = 1) -> tuple[bytes, str]:
+    last: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            with httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": UA}, trust_env=False) as client:
+                resp = client.get(url)
+            if resp.status_code == 200 and resp.content:
+                ctype = (resp.headers.get("content-type") or "").split(";")[0].strip()
+                return resp.content, ctype
+            last = RuntimeError(f"HTTP {resp.status_code}")
+        except httpx.TimeoutException as exc:
+            last = exc
+        except httpx.HTTPError as exc:
+            last = exc
+        if attempt < retries:
+            time.sleep(0.3 * (attempt + 1))
+    raise AppError("UPSTREAM_ERROR", 502, "雷达数据源不可用", "雷达数据获取失败，请稍后重试", retryable=True)
+
+
+def _radar_meta(cfg: dict[str, Any], force: bool = False) -> dict[str, Any]:
+    """返回 {'host': ..., 'paths': {frame_id: path}}；带 TTL 缓存。"""
+    meta_url = str(cfg.get("meta_url", "")).strip()
+    ttl = float(cfg.get("frames_ttl_s", 300))
+    with _RADAR_LOCK:
+        cached = _RADAR_META.get(meta_url)
+        if cached is not None and not force and (time.monotonic() - cached[0]) <= ttl:
+            return cached[1]
+    content, _ctype = _http_get_bytes(meta_url, timeout=float(cfg.get("timeout_s", 6.0)), retries=1)
     try:
-        if "station_risk" in artifact_store.list_names("weather"):
+        meta = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise AppError("UPSTREAM_ERROR", 502, "雷达数据源不可用", "雷达帧元数据格式不合法", retryable=True) from exc
+    # 主机白名单：只允许配置的 RainViewer 瓦片主机，避免变成任意 URL 代理
+    tile_host = str(cfg.get("tile_host") or "").rstrip("/")
+    meta_host = str(meta.get("host") or "").rstrip("/")
+    allowed = {h for h in (tile_host, "https://tilecache.rainviewer.com") if h}
+    host = meta_host if meta_host in allowed else tile_host
+    radar = meta.get("radar") if isinstance(meta.get("radar"), dict) else {}
+    paths: dict[str, str] = {}
+    for frame in radar.get("past") or []:
+        if not isinstance(frame, dict):
+            continue
+        ts = frame.get("time")
+        path = frame.get("path")
+        if (
+            isinstance(ts, (int, float))
+            and not isinstance(ts, bool)
+            and isinstance(path, str)
+            and _RADAR_PATH_RE.fullmatch(path)
+        ):
+            paths[str(int(ts))] = path
+    if not host or not paths:
+        raise AppError("UPSTREAM_ERROR", 502, "雷达数据源不可用", "雷达帧元数据为空", retryable=True)
+    result = {"host": host, "paths": paths}
+    with _RADAR_LOCK:
+        _RADAR_META[meta_url] = (time.monotonic(), result)
+    return result
+
+
+def get_radar_frames(ctx: PlatformContext) -> schemas.RadarFrames:
+    cfg = _radar_cfg()
+    now = ctx.now_utc
+    if ctx.demo_mode:
+        return schemas.RadarFrames(
+            generated_at_utc=now, as_of_utc=now, available=False, demo_mode=True,
+            note="演示模式不加载在线雷达",
+        )
+    if not str(cfg.get("meta_url", "")).strip():
+        return schemas.RadarFrames(
+            generated_at_utc=now, as_of_utc=now, available=False, note="未配置雷达数据源",
+        )
+    try:
+        meta = _radar_meta(cfg)
+    except AppError as exc:
+        logger.warning("雷达帧获取失败：%s", exc.detail)
+        return schemas.RadarFrames(
+            generated_at_utc=now, as_of_utc=now, available=False, note=exc.detail,
+        )
+    frames: list[schemas.RadarFrame] = []
+    for fid in sorted(meta["paths"].keys(), key=lambda k: int(k)):
+        frames.append(
+            schemas.RadarFrame(
+                frame_id=fid,
+                time_utc=datetime.fromtimestamp(int(fid), tz=timezone.utc),
+                tile_url_template=f"/api/v1/weather/radar/tiles/{fid}/{{z}}/{{x}}/{{y}}",
+            )
+        )
+    return schemas.RadarFrames(
+        generated_at_utc=now, as_of_utc=now, available=bool(frames),
+        frames=frames,
+        basemap_url_template="/api/v1/weather/radar/basemap/{z}/{x}/{y}",
+        min_zoom=int(cfg.get("min_zoom", 3)), max_zoom=int(cfg.get("max_zoom", 8)),
+        attribution="Weather data by RainViewer（rainviewer.com）· 底图 © Esri",
+        note=None,
+    )
+
+
+def _validate_tile(z: int, x: int, y: int, max_zoom: int = 10) -> None:
+    if z < 0 or z > max_zoom or x < 0 or y < 0 or x >= (1 << z) or y >= (1 << z):
+        raise AppError("BAD_REQUEST", 400, "瓦片坐标不合法", f"z 须在 0..{max_zoom}，x/y 须在 0..2^z-1")
+
+
+def _cached_tile(key: tuple[Any, ...], loader) -> tuple[bytes, str]:
+    size = max(16, int(_radar_cfg().get("tile_cache_size", 256)))
+    with _RADAR_LOCK:
+        hit = _TILE_CACHE.get(key)
+        if hit is not None:
+            _TILE_CACHE.move_to_end(key)
+            return hit
+    content, ctype = loader()
+    with _RADAR_LOCK:
+        _TILE_CACHE[key] = (content, ctype)
+        _TILE_CACHE.move_to_end(key)
+        while len(_TILE_CACHE) > size:
+            _TILE_CACHE.popitem(last=False)
+    return content, ctype
+
+
+def get_radar_tile(ctx: PlatformContext, frame_id: int, z: int, x: int, y: int) -> tuple[bytes, str]:
+    if ctx.demo_mode:
+        raise AppError("NOT_FOUND", 404, "雷达不可用", "演示模式不加载在线雷达")
+    cfg = _radar_cfg()
+    if not str(cfg.get("meta_url", "")).strip():
+        raise AppError("NOT_FOUND", 404, "雷达不可用", "未配置雷达数据源")
+    _validate_tile(z, x, y, 10)
+    meta = _radar_meta(cfg)
+    path = meta["paths"].get(str(frame_id))
+    if path is None:
+        try:
+            meta = _radar_meta(cfg, force=True)
+        except AppError:
+            meta = {"host": meta["host"], "paths": meta["paths"]}
+        path = meta["paths"].get(str(frame_id))
+    if path is None:
+        raise AppError("NOT_FOUND", 404, "雷达帧不存在", "雷达帧不存在或已过期，请刷新帧列表")
+    url = f"{meta['host']}{path}/256/{z}/{x}/{y}/4/1_1.png"
+    timeout = float(cfg.get("timeout_s", 6.0))
+    content, ctype = _cached_tile(
+        ("radar", str(frame_id), z, x, y),
+        lambda: _http_get_bytes(url, timeout=timeout, retries=1),
+    )
+    return content, "image/png" if "png" in ctype or not ctype else ctype
+
+
+def get_basemap_tile(ctx: PlatformContext, z: int, x: int, y: int) -> tuple[bytes, str]:
+    if ctx.demo_mode:
+        raise AppError("NOT_FOUND", 404, "底图不可用", "演示模式不加载在线地图")
+    cfg = _radar_cfg()
+    template = str(cfg.get("basemap_url", "")).strip()
+    if not template:
+        raise AppError("NOT_FOUND", 404, "底图不可用", "未配置底图数据源")
+    _validate_tile(z, x, y, 10)
+    url = template.format(z=z, x=x, y=y)
+    timeout = float(cfg.get("timeout_s", 6.0))
+    return _cached_tile(("base", z, x, y), lambda: _http_get_bytes(url, timeout=timeout, retries=1))
+
+
+# --------------------------------------------------------------------------
+# 产物、摘要与告警
+# --------------------------------------------------------------------------
+
+def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.StationWeather]) -> None:
+    """写入站点气象风险清单产物 var/artifacts/weather/station_risk.json（首次聚合时写入）。"""
+    try:
+        if "station_risk" in artifact_store.list_names(MODULE_ID):
             return
-    except Exception:  # noqa: BLE001 - 产物存储未就绪或测试环境
+    except Exception:  # noqa: BLE001 - 产物存储未就绪（测试局部调用）
         return
-    t0 = window_start(ctx)
-    margin_db = thresholds().get("rain_margin_db", 6.0)
+    demo = bool(snapshot.get("demo_mode"))
+    as_of = _dt(snapshot.get("as_of_utc")) or ctx.now_utc
+    ordered = sorted(items, key=lambda s: -_SEV_RANK.get(s.severity, 0))
+    top = ordered[0] if ordered else None
+    if top is not None and top.severity != "info":
+        summary_text = (
+            f"最高风险站点：{top.name}站（{_SEV_LABEL[top.severity]}，降雨 {_fmt(top.precip_rate_mm_h)} mm/h、"
+            f"阵风 {_fmt(top.wind_gust_ms)} m/s）"
+        )
+    else:
+        summary_text = "各站点当前与预报均未达到关注阈值"
+    payload_items = [
+        {
+            "station_id": s.station_id,
+            "severity": s.severity,
+            "precip_rate_mm_h": s.precip_rate_mm_h,
+            "wind_gust_ms": s.wind_gust_ms,
+            "forecast_max_rain_mm_h": s.forecast_max_rain_mm_h,
+            "forecast_max_gust_ms": s.forecast_max_gust_ms,
+        }
+        for s in ordered
+    ]
     try:
         artifact_store.write(
-            "weather",
+            MODULE_ID,
             "station_risk",
             {
-                "title": "未来72小时站点气象风险清单（示例）",
-                "as_of_utc": t0,
-                "summary": (
-                    f"广州站未来3小时雨衰峰值约 {fx.PEAK_ATTENUATION_DB:g} dB，"
-                    f"超过 {margin_db:g} dB 链路余量（示例）。"
-                ),
-                "data": {
-                    "items": [
-                        {
-                            "station_id": "ST-GZ",
-                            "severity": "critical",
-                            "peak_attenuation_db": fx.PEAK_ATTENUATION_DB,
-                            "margin_db": margin_db,
-                        },
-                        {
-                            "station_id": "ST-SY",
-                            "severity": "watch",
-                            "peak_attenuation_db": 4.1,
-                            "margin_db": margin_db,
-                        },
-                    ]
-                },
-                "sources": _source(ctx),
+                "title": "站点气象风险清单" + ("（示例）" if demo else ""),
+                "as_of_utc": as_of,
+                "summary": summary_text,
+                "data": {"items": payload_items, "demo_mode": demo},
+                "sources": _source_refs(ctx, snapshot, stale=False),
             },
         )
     except Exception as exc:  # noqa: BLE001 - 写产物失败不影响摘要
-        logger.warning("写入 weather 示例产物失败：%s", type(exc).__name__)
+        logger.warning("写入 weather 产物失败：%s", type(exc).__name__)
 
 
-def build_demo_summary(ctx: PlatformContext) -> SituationSummary:
-    require_demo(ctx)
-    ensure_demo_artifact(ctx)
-    t0 = window_start(ctx)
+def _summary_from_snapshot(
+    ctx: PlatformContext, snapshot: dict[str, Any], stale: bool
+) -> SituationSummary:
     th = thresholds()
-    margin_db = th.get("rain_margin_db", 6.0)
-    return SituationSummary(
-        module_id="weather",
-        module_title="气象态势",
-        status="ok",
-        generated_at_utc=ctx.now_utc,
-        as_of_utc=ctx.now_utc,
-        window=TimeWindow(start_utc=t0, end_utc=t0 + timedelta(hours=72)),
-        headline="未来72小时广州站 Ka 雨衰风险最高（示例）",
-        headline_severity="warning",
-        kpis=[
-            KpiItem(
-                key="affected_stations",
-                label="受影响站点",
-                value=fx.AFFECTED_STATIONS,
-                unit="个",
-                severity="watch",
-                hint="示例数据",
-            ),
-            KpiItem(
-                key="max_attenuation",
-                label="最大雨衰",
-                value=fx.PEAK_ATTENUATION_DB,
-                unit="dB",
-                severity="warning",
-                hint="广州站，示例数据",
-            ),
-            KpiItem(
-                key="max_wind_gust",
-                label="最大阵风",
-                value=fx.MAX_WIND_GUST_MS,
-                unit="m/s",
-                severity="watch",
-                hint="广州站，示例数据",
-            ),
-        ],
-        findings=[
+    demo = bool(snapshot.get("demo_mode"))
+    now = ctx.now_utc
+    hours = _forecast_hours()
+    as_of = _dt(snapshot.get("as_of_utc")) or now
+    items = _station_views(ctx, snapshot)
+    alerts = _alerts(ctx, snapshot, items)
+    _ensure_artifact(ctx, snapshot, items)
+
+    prefix = "示例数据：" if demo else ""
+    max_sev: Severity = "info"
+    for s in items:
+        max_sev = _max_sev(max_sev, s.severity)
+    for a in alerts:
+        max_sev = _max_sev(max_sev, a.severity)
+    if alerts:
+        top_alert = alerts[0]
+        headline = f"{prefix}{top_alert.title.split('（示例）')[0]}"
+    else:
+        top_gust = max((s for s in items if s.wind_gust_ms is not None), key=lambda s: s.wind_gust_ms or 0.0, default=None)
+        if top_gust is not None:
+            headline = f"{prefix}{len(items)}站气象平稳，最大阵风 {top_gust.wind_gust_ms:.1f} m/s（{top_gust.name}站）"
+        else:
+            headline = f"{prefix}暂无站点气象数据"
+    if len(headline) > 80:
+        headline = headline[:79] + "…"
+
+    findings: list[Finding] = []
+    for s in sorted(items, key=lambda x: -_SEV_RANK.get(x.severity, 0)):
+        if s.severity == "info" or len(findings) >= 3:
+            continue
+        findings.append(
             Finding(
                 text=(
-                    f"广州站未来3小时雨衰峰值约 {fx.PEAK_ATTENUATION_DB:g} dB，"
-                    f"超过 {margin_db:g} dB 链路余量（示例）。"
+                    f"{prefix}{s.name}站：实况降雨 {_fmt(s.precip_rate_mm_h)} mm/h、阵风 {_fmt(s.wind_gust_ms)} m/s；"
+                    f"{hours}h 预报峰值降雨 {_fmt(s.forecast_max_rain_mm_h)} mm/h、阵风 {_fmt(s.forecast_max_gust_ms)} m/s"
                 ),
-                severity="critical",
-                refs=[EntityRef(type="station", id="ST-GZ")],
+                severity=s.severity,
+                refs=[EntityRef(type="station", id=s.station_id)],
             )
-        ],
-        recommendations=[
+        )
+    if not findings:
+        findings.append(
+            Finding(
+                text=f"{prefix}{len(items)} 个站点当前实况与未来 {hours} 小时预报均未达到关注阈值",
+                severity="info",
+                refs=[],
+            )
+        )
+
+    recs: list[Recommendation] = []
+    if alerts:
+        top_alert = alerts[0]
+        station_refs = [e for e in top_alert.entities if e.type == "station"]
+        recs.append(
             Recommendation(
-                text="关注广州站天线防风收藏阈值，并准备备份链路。",
-                priority="high",
-                refs=[EntityRef(type="antenna", id=fx.DEMO_ANTENNA_ID)],
+                text="关注超阈值站点的降雨/阵风演变，按天线防风与 Ka 链路余量规程评估防护或调整计划。",
+                priority="high" if top_alert.severity in ("warning", "critical") else "medium",
+                refs=station_refs,
             )
-        ],
-        sources=_source(ctx),
-        notes=demo_note(),
+        )
+    recs.append(
+        Recommendation(
+            text=(
+                "数据为示例 fixture。" if demo
+                else "气象数据来自 ENV Gateway（实况字段级混合 + Open-Meteo 24h 预报）；强降水短临以实测为准，阈值须按链路预算标定。"
+            ),
+            priority="low",
+            refs=[],
+        )
+    )
+
+    headline_sev: Severity = max_sev
+    return SituationSummary(
+        module_id=MODULE_ID,
+        module_title=MODULE_TITLE,
+        status="degraded" if (stale or snapshot.get("degraded")) else "ok",
+        generated_at_utc=_dt(snapshot.get("generated_at_utc")) or now,
+        as_of_utc=as_of,
+        window=TimeWindow(start_utc=now, end_utc=now + timedelta(hours=hours)),
+        headline=headline,
+        headline_severity=headline_sev,
+        kpis=_kpis(items, alerts),
+        findings=findings,
+        recommendations=recs,
+        sources=_source_refs(ctx, snapshot, stale),
+        notes=(
+            demo_note() if demo
+            else ("；".join(str(w) for w in (snapshot.get("warnings") or [])) or ("结果已陈旧" if stale else None))
+        ),
     )
 
 
-def build_demo_alerts(ctx: PlatformContext) -> list[Alert]:
-    require_demo(ctx)
-    t0 = window_start(ctx)
-    th = thresholds()
-    margin_db = th.get("rain_margin_db", 6.0)
-    watch_ms = th.get("wind_gust_watch_ms", 15.0)
-    sources = _source(ctx)
-    valid_from = t0
-    valid_to = t0 + timedelta(hours=3)
-    deep_link = (
-        f"/m/weather?station_id=ST-GZ&start_utc={to_utc_z(t0)}"
-        f"&end_utc={to_utc_z(t0 + timedelta(hours=24))}"
-    )
-    return [
-        Alert(
-            id="weather:rain-fade:ST-GZ:ANT-GZ-KA-01",
-            module_id="weather",
-            severity="critical",
-            title="广州站 Ka 雨衰超过链路余量",
-            description=(
-                f"未来3小时峰值雨衰约 {fx.PEAK_ATTENUATION_DB:g} dB，"
-                f"链路余量 {margin_db:g} dB（示例）。"
-            ),
-            raised_at_utc=t0,
-            valid_from_utc=valid_from,
-            valid_to_utc=valid_to,
-            entities=[
-                EntityRef(type="station", id="ST-GZ"),
-                EntityRef(type="antenna", id=fx.DEMO_ANTENNA_ID),
-            ],
-            metrics={
-                "peak_attenuation_db": fx.PEAK_ATTENUATION_DB,
-                "margin_db": margin_db,
-            },
-            sources=sources,
-            deep_link=deep_link,
-        ),
-        Alert(
-            id="weather:wind-gust:ST-GZ:ANT-GZ-KA-01",
-            module_id="weather",
-            severity="watch",
-            title="广州站阵风接近关注阈值",
-            description=(
-                f"预计最大阵风 {fx.MAX_WIND_GUST_MS:g} m/s，"
-                f"关注阈值 {watch_ms:g} m/s（示例）。"
-            ),
-            raised_at_utc=t0,
-            valid_from_utc=valid_from,
-            valid_to_utc=t0 + timedelta(hours=6),
-            entities=[
-                EntityRef(type="station", id="ST-GZ"),
-                EntityRef(type="antenna", id=fx.DEMO_ANTENNA_ID),
-            ],
-            metrics={
-                "wind_gust_ms": fx.MAX_WIND_GUST_MS,
-                "watch_threshold_ms": watch_ms,
-            },
-            sources=sources,
-            deep_link=deep_link,
-        ),
-    ]
+def build_summary_for_ctx(ctx: PlatformContext) -> SituationSummary:
+    """摘要提供者：demo 走 fixture；真实模式读缓存/上一次结果，无缓存时尝试抓取，失败返回 unavailable。"""
+    if ctx.demo_mode:
+        snapshot, stale = build_demo_snapshot(ctx), False
+        return _summary_from_snapshot(ctx, snapshot, stale)
+    cached = get_cached_snapshot(ctx)
+    if cached is None:
+        try:
+            snapshot, stale = get_snapshot(ctx)
+        except AppError as exc:
+            return SituationSummary.unavailable(
+                module_id=MODULE_ID,
+                module_title=MODULE_TITLE,
+                as_of_utc=ctx.now_utc,
+                reason=exc.detail,
+            )
+    else:
+        snapshot, stale = cached
+    return _summary_from_snapshot(ctx, snapshot, stale)
+
+
+def build_alerts_for_ctx(ctx: PlatformContext) -> list[Alert]:
+    """告警提供者：demo 走 fixture；真实模式只读缓存/已落盘结果，不触发抓取。"""
+    cached = get_cached_snapshot(ctx)
+    if cached is None:
+        return []
+    snapshot, _stale = cached
+    return _alerts(ctx, snapshot, _station_views(ctx, snapshot))

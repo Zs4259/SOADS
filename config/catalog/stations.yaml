@@ -1,7 +1,6 @@
-# 站点静态编目（示例数据；坐标为示意，须由组内按实际设备确认）
+# 站点静态编目（2026-12-21 更新为真实站址：KSH 喀什 / HS 海事 / JMS 佳木斯 / HN 海南）
 stations:
-  - { id: ST-GZ,  name: 广州站,   lat_deg: 23.392, lon_deg: 113.299, alt_m: 15,   region: south-china }
-  - { id: ST-KS,  name: 喀什站,   lat_deg: 39.470, lon_deg: 75.990,  alt_m: 1300, region: northwest-arid }
-  - { id: ST-HRB, name: 哈尔滨站, lat_deg: 45.800, lon_deg: 126.530, alt_m: 150,  region: northeast }
-  - { id: ST-LXA, name: 拉萨站,   lat_deg: 29.650, lon_deg: 91.100,  alt_m: 3650, region: plateau }
-  - { id: ST-SY,  name: 三亚站,   lat_deg: 18.250, lon_deg: 109.510, alt_m: 10,   region: tropical }
+  - { id: ST-KSH, name: 喀什,   lat_deg: 39.4700, lon_deg: 75.9900,  alt_m: 1289, region: xinjiang }
+  - { id: ST-HS,  name: 海事,   lat_deg: 30.8738, lon_deg: 121.8993, alt_m: 4,    region: east-china }
+  - { id: ST-JMS, name: 佳木斯, lat_deg: 46.8000, lon_deg: 130.3200, alt_m: 80,   region: northeast }
+  - { id: ST-HN,  name: 海南,   lat_deg: 20.0600, lon_deg: 110.3200, alt_m: 20,   region: south-china }

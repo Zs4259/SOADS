@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Button, Menu, type MenuProps } from "antd";
 import {
   BellOutlined,
+  CodeOutlined,
   HomeOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -26,6 +27,7 @@ export function Sidebar({ modules }: { modules: ModuleDef[] }) {
     if (p === "/") return "/";
     if (p.startsWith("/alerts")) return "/alerts";
     if (p.startsWith("/platform/status")) return "/platform/status";
+    if (p.startsWith("/system")) return "/system";
     const mod = modules.find((m) => p === `/m/${m.id}` || p.startsWith(`/m/${m.id}/`));
     return mod ? `/m/${mod.id}` : p;
   }, [location.pathname, modules]);
@@ -48,6 +50,11 @@ export function Sidebar({ modules }: { modules: ModuleDef[] }) {
       key: "/platform/status",
       icon: <MonitorOutlined />,
       label: <Link to="/platform/status">平台状态</Link>,
+    },
+    {
+      key: "/system",
+      icon: <CodeOutlined />,
+      label: <Link to="/system">接口与日志</Link>,
     },
   ];
   const items: MenuProps["items"] = collapsed

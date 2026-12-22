@@ -49,8 +49,12 @@ def test_responses_respect_time_and_json_contract(client):
         "/api/v1/platform/overview",
         "/api/v1/platform/alerts",
         "/api/v1/platform/artifacts/weather/summary",
-        "/api/v1/weather/demo-series",
-        "/api/v1/weather/station-status",
+        "/api/v1/platform/logs",
+        "/api/v1/platform/endpoints",
+        "/api/v1/weather/overview",
+        "/api/v1/weather/series",
+        "/api/v1/weather/series?station_id=ST-HN&metric=rain_fade",
+        "/api/v1/weather/radar/frames",
         "/api/v1/platform/assistant/capabilities",
     ]
     for path in endpoints:

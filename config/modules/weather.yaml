@@ -1,9 +1,35 @@
-# 气象态势模块私有配置（示例阈值，非真实运控标准；由模块 A 核对设备手册后调整）
+# 气象态势模块私有配置（真实数据源：ENV Gateway，默认 http://127.0.0.1:8101，可用 SPACE_WEATHER_SERVICE_URL 覆盖）
+# 阈值为 ENV Gateway /api/v1/meta 给出的工程阈值（rain_fade watch 2.5 / warning 10 / severe 25 mm/h；
+# antenna_wind watch 10 / warning 17 / severe 25 m/s），非最终运控标准，须按链路预算与天线规程标定后调整。
 weather:
-  default_window_hours: 72
+  demo_note: "示例数据，非真实观测或预报"
+  forecast_hours: 24
+  upstream:
+    timeout_s: 8.0          # 单次上游请求超时（秒）
+    retries: 1              # 瞬时错误重试次数
+    cache_ttl_s: 300        # 结果缓存（秒）
+    stale_after_s: 1800     # 超过该时长标记为陈旧
+    forecast_step_minutes: 60
+    forecast_sources: "open_meteo"   # ENV Gateway 预报中阵风字段仅 open_meteo 提供
+    rain_fade_minutes: 360      # 短临雨衰预报最长 6 h（ENV Gateway /api/v1/risk/rain-forecast 上限）
+    rain_fade_elevation_deg: 30.0
+    rain_fade_frequencies: "20,30"
+    rain_fade_sources: "open_meteo"   # 需要真实 0°C 层雨顶高度（不传则网关默认 5 km）
   thresholds:
-    rain_margin_db: 6.0
-    wind_gust_watch_ms: 15.0
-    wind_gust_warning_ms: 18.0
-    wind_gust_critical_ms: 22.0
-  demo_note: "示例阈值与示例数据，非真实预报"
+    rain_rate_watch_mm_h: 2.5
+    rain_rate_warning_mm_h: 10.0
+    rain_rate_critical_mm_h: 25.0
+    wind_gust_watch_ms: 10.0
+    wind_gust_warning_ms: 17.0
+    wind_gust_critical_ms: 25.0
+    rain_margin_db: 6.0     # 示例链路余量（dB），Ka 雨衰曲线阈值参考线
+  radar:
+    # 与 ENV Gateway /dashboard 的雷达视图同源：RainViewer 雷达帧 + Esri 底图，由 SOADS 后端代理（前端不直连外网）
+    meta_url: "https://api.rainviewer.com/public/weather-maps.json"
+    tile_host: "https://tilecache.rainviewer.com"
+    basemap_url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+    frames_ttl_s: 300
+    timeout_s: 6.0
+    min_zoom: 3
+    max_zoom: 8
+    tile_cache_size: 256

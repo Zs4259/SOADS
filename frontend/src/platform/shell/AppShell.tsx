@@ -6,6 +6,7 @@ import { InfoBanner } from "../ui/InfoBanner";
 import { OverviewPage } from "../pages/OverviewPage";
 import { AlertsPage } from "../pages/AlertsPage";
 import { PlatformStatusPage } from "../pages/PlatformStatusPage";
+import { SystemPage } from "../pages/SystemPage";
 import { NotFound } from "../pages/NotFound";
 import { AssistantDrawer } from "../assistant/AssistantDrawer";
 import { Sidebar } from "./Sidebar";
@@ -62,6 +63,7 @@ export function AppShell({
             )}
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/platform/status" element={<PlatformStatusPage />} />
+            <Route path="/system" element={<SystemPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

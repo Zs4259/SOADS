@@ -1,15 +1,20 @@
-# 天线静态编目（示例数据，共 12 面：7 面 Ka 信关 + 5 面 S 测控）
-# engineering_limits 为示例结构，具体数值须按设备手册确认后写入，不能当真实阈值。
+# 天线静态编目（按站址清单：每站 2 面 Ka + S 面（KSH 3、其余 2），共 17 面：8 Ka + 9 S）
+# 清单中“3 物理”的含义（物理天线/机柜数）与各面口径未给出，diameter_m 留空待现场确认。
 antennas:
-  - { id: ANT-GZ-KA-01,  station_id: ST-GZ, band: ka, role: gateway, diameter_m: 7.3, engineering_limits: { wind_gust_ms: { watch: 15, warning: 18, critical: 22 }, rain_margin_db: 6.0 } }
-  - { id: ANT-GZ-KA-02,  station_id: ST-GZ, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-GZ-S-01,   station_id: ST-GZ, band: s,  role: ttc,     diameter_m: 5.0 }
-  - { id: ANT-KS-KA-01,  station_id: ST-KS, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-KS-KA-02,  station_id: ST-KS, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-KS-S-01,   station_id: ST-KS, band: s,  role: ttc,     diameter_m: 5.0 }
-  - { id: ANT-HRB-KA-01, station_id: ST-HRB, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-HRB-S-01,  station_id: ST-HRB, band: s,  role: ttc,     diameter_m: 5.0 }
-  - { id: ANT-LXA-KA-01, station_id: ST-LXA, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-LXA-S-01,  station_id: ST-LXA, band: s,  role: ttc,     diameter_m: 5.0 }
-  - { id: ANT-SY-KA-01,  station_id: ST-SY, band: ka, role: gateway, diameter_m: 7.3 }
-  - { id: ANT-SY-S-01,   station_id: ST-SY, band: s,  role: ttc,     diameter_m: 5.0 }
+  - { id: ANT-KSH-KA-01, station_id: ST-KSH, band: ka, role: gateway }
+  - { id: ANT-KSH-KA-02, station_id: ST-KSH, band: ka, role: gateway }
+  - { id: ANT-KSH-S-01,  station_id: ST-KSH, band: s,  role: ttc }
+  - { id: ANT-KSH-S-02,  station_id: ST-KSH, band: s,  role: ttc }
+  - { id: ANT-KSH-S-03,  station_id: ST-KSH, band: s,  role: ttc }
+  - { id: ANT-HS-KA-01,  station_id: ST-HS,  band: ka, role: gateway }
+  - { id: ANT-HS-KA-02,  station_id: ST-HS,  band: ka, role: gateway }
+  - { id: ANT-HS-S-01,   station_id: ST-HS,  band: s,  role: ttc }
+  - { id: ANT-HS-S-02,   station_id: ST-HS,  band: s,  role: ttc }
+  - { id: ANT-JMS-KA-01, station_id: ST-JMS, band: ka, role: gateway }
+  - { id: ANT-JMS-KA-02, station_id: ST-JMS, band: ka, role: gateway }
+  - { id: ANT-JMS-S-01,  station_id: ST-JMS, band: s,  role: ttc }
+  - { id: ANT-JMS-S-02,  station_id: ST-JMS, band: s,  role: ttc }
+  - { id: ANT-HN-KA-01,  station_id: ST-HN,  band: ka, role: gateway }
+  - { id: ANT-HN-KA-02,  station_id: ST-HN,  band: ka, role: gateway }
+  - { id: ANT-HN-S-01,   station_id: ST-HN,  band: s,  role: ttc }
+  - { id: ANT-HN-S-02,   station_id: ST-HN,  band: s,  role: ttc }

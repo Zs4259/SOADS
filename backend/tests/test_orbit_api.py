@@ -1,10 +1,16 @@
 """orbit 接口测试：演示模式 200/400/404、摘要与告警、真实模式 502/504、契约校验。"""
 from __future__ import annotations
 
+import json
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 
 from app.core import timeutil
 from app.core.config import PlatformConfig
+from app.core.module import PlatformContext, build_context
 from app.main import create_app
 from app.modules.orbit import service as orbit_service
 from app.modules.orbit.cw.util import UpstreamError, UpstreamTimeout
@@ -219,3 +225,68 @@ def test_real_mode_upstream_errors_map_to_problem_details(tmp_path, monkeypatch)
     # summary/alerts 仍只读缓存：无缓存时 unavailable/空
     ov = client.get("/api/v1/platform/overview").json()
     assert next(m for m in ov["modules"] if m["module_id"] == "orbit")["summary"]["status"] == "unavailable"
+
+
+def test_prediction_chart_for_primary_without_decay_series(tmp_path):
+    client = make_orbit_client(tmp_path, demo=False, as_of=None)
+    orbit_cfg = orbit_service.load_orbit_config()
+    ctx = build_context(client.app.state.config)
+    sat = next(s for s in orbit_service._satellites(orbit_cfg) if s["satellite_id"] == "59705")
+    snapshot = {"demo_mode": False, "decay": {"series": []}, "space_weather": {"events": {}}}
+
+    chart = orbit_service._decay_chart(orbit_cfg, snapshot, sat, ctx, days=7)
+    assert "SGP4" in chart.title and "7" in chart.title
+    assert chart.y_axis.unit == "km"
+    pts = chart.series[0].points
+    assert len(pts) == 29  # 0..168h，每 6h 一点
+    assert all(p.time_utc == ctx.now_utc + timedelta(hours=6 * i) for i, p in enumerate(pts))
+    vals = [p.value for p in pts if p.value is not None]
+    assert len(vals) >= 24 and all(19900 < v < 20400 for v in vals)
+
+    # 切换卫星：01B 也能出外推曲线；3d 窗口点数为 13
+    sat_b = next(s for s in orbit_service._satellites(orbit_cfg) if s["satellite_id"] == "59706")
+    chart_b = orbit_service._decay_chart(orbit_cfg, snapshot, sat_b, ctx, days=3)
+    assert "01B" in chart_b.title and len(chart_b.series[0].points) == 13
+    assert chart_b.series[0].points[0].value is not None
+
+
+def test_stale_snapshot_returns_fast_and_refreshes_in_background(tmp_path, monkeypatch):
+    client = make_orbit_client(tmp_path, demo=False, as_of=None)
+    orbit_service.reset_snapshot_cache()
+    var_dir = tmp_path / "var" / "orbit"
+    var_dir.mkdir(parents=True, exist_ok=True)
+    demo_ctx = PlatformContext(
+        now_utc=datetime(2026, 12, 21, 1, 0, tzinfo=timezone.utc),
+        demo_mode=True,
+        config=client.app.state.config,
+    )
+    stale_snap = json.loads(
+        json.dumps(orbit_service.build_demo_snapshot(demo_ctx), ensure_ascii=False, default=str)
+    )
+    stale_snap["demo_mode"] = False
+    stale_snap["generated_at_utc"] = "2026-12-21T01:00:00Z"
+    stale_snap["as_of_utc"] = "2026-12-21T01:00:00Z"
+    (var_dir / "last_snapshot.json").write_text(json.dumps(stale_snap, ensure_ascii=False), encoding="utf-8")
+
+    calls: list[int] = []
+    done = threading.Event()
+
+    def fake_compute(ctx):
+        calls.append(1)
+        done.set()
+        return stale_snap
+
+    monkeypatch.setattr(orbit_service, "compute_real_snapshot", fake_compute)
+    t0 = time.monotonic()
+    r = client.get("/api/v1/orbit/overview")
+    elapsed = time.monotonic() - t0
+    assert r.status_code == 200, r.text
+    assert elapsed < 2.0  # 过期快照立即返回，不等待全量计算
+    assert done.wait(3.0) and calls == [1]  # 后台触发了单飞刷新
+    deadline = time.time() + 2
+    while "orbit" in orbit_service._recomputing and time.time() < deadline:
+        time.sleep(0.02)
+    # 后台刷新完成后再次请求仍正常
+    r2 = client.get("/api/v1/orbit/overview")
+    assert r2.status_code == 200
+    orbit_service.reset_snapshot_cache()

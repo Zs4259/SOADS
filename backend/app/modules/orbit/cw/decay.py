@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import time
 
 import numpy as np
 from scipy import stats
@@ -82,11 +83,20 @@ def run(cfg: dict, daily: list[dict], cache_dir, now: datetime) -> dict:
     provenance = []
     snaps_by_target: dict[int, list[dict]] = {int(t["norad"]): [] for t in targets}
     ok_snapshots = 0
+    # 历史快照源可能被墙/不可达：总预算内最多容忍连续 2 次失败，之后跳过剩余快照，避免页面被拖死
+    budget_s = float(cfg.get("snapshot_budget_s", 15.0))
+    t0 = time.monotonic()
+    consecutive_failures = 0
     for dstr in cfg.get("snapshot_dates", []):
+        if consecutive_failures >= 2 or (time.monotonic() - t0) > budget_s:
+            provenance.append({"name": f"TLE快照 {dstr}", "status": "skipped",
+                               "error": "历史快照源不可达或超出时间预算，已跳过"})
+            continue
         try:
             text, _src = ep.fetch_snapshot_text(cache_dir, dstr)
             recs = ep.parse_snapshot_for_targets(text, target_norads)
             ok_snapshots += 1
+            consecutive_failures = 0
             for nid, rec in recs.items():
                 snaps_by_target[nid].append({"norad": nid, "epoch": rec["epoch"],
                                              "epoch_utc": rec["epoch_utc"],
@@ -95,6 +105,7 @@ def run(cfg: dict, daily: list[dict], cache_dir, now: datetime) -> dict:
                                              "perigee_alt_km": rec["perigee_alt_km"],
                                              "apogee_alt_km": rec["apogee_alt_km"]})
         except Exception as exc:
+            consecutive_failures += 1
             provenance.append({"name": f"TLE快照 {dstr}", "status": "failed", "error": type(exc).__name__})
     provenance.insert(0, {"name": "Bill-Gray/tles 历史快照", "status": "ok" if ok_snapshots else "failed",
                           "rows": ok_snapshots, "fetched_at": iso_z(now)})

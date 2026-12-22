@@ -10,7 +10,7 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any
 
 from app.contracts.alert import Alert
@@ -29,6 +29,7 @@ from .cw import decay as cw_decay
 from .cw import ephemeris as cw_ephemeris
 from .cw import screening as cw_screening
 from .cw import space_weather as cw_sw
+from .cw import propagate as cw_propagate
 from .cw.util import UpstreamError, UpstreamTimeout
 
 logger = logging.getLogger("soads.orbit")
@@ -41,6 +42,9 @@ _cached_config: dict[str, Any] | None = None
 _MEM_LOCK = Lock()
 _mem_snapshot: dict[str, Any] | None = None
 _FIXTURE: dict[str, Any] | None = None
+_REFRESH_LOCK = Lock()
+_recomputing: set[str] = set()
+_COMPUTE_LOCK = Lock()
 
 _RAW_TIME_KEYS = {
     "observed_at", "fetched_at", "issued_at", "kp_observed_at", "dst_observed_at",
@@ -325,8 +329,36 @@ def _snapshot_age_seconds(snapshot: dict[str, Any], now: datetime) -> float | No
     return abs((now - dt).total_seconds())
 
 
+def _store_snapshot(ctx: PlatformContext, snap: dict[str, Any]) -> None:
+    global _mem_snapshot
+    with _MEM_LOCK:
+        _mem_snapshot = snap
+    _persist_snapshot(ctx, snap)
+    _write_artifact(ctx, snap)
+
+
+def _refresh_async(ctx: PlatformContext) -> None:
+    """后台单飞刷新（stale-while-revalidate）：请求先拿到旧结果，计算完再替换缓存。"""
+    with _REFRESH_LOCK:
+        if "orbit" in _recomputing:
+            return
+        _recomputing.add("orbit")
+
+    def _job() -> None:
+        try:
+            snap = compute_real_snapshot(ctx)
+            _store_snapshot(ctx, snap)
+        except Exception as exc:  # noqa: BLE001 - 后台刷新失败保留旧结果
+            logger.warning("orbit 后台刷新失败：%s", type(exc).__name__)
+        finally:
+            with _REFRESH_LOCK:
+                _recomputing.discard("orbit")
+
+    Thread(target=_job, daemon=True, name="soads-orbit-refresh").start()
+
+
 def get_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool]:
-    """返回 (snapshot, stale)。演示模式走 fixture；真实模式用缓存/按需计算（失败映射 AppError）。"""
+    """返回 (snapshot, stale)。演示模式走 fixture；真实模式：有缓存先返回并后台刷新，无缓存才同步计算。"""
     global _mem_snapshot
     cfg = load_orbit_config()
     if ctx.demo_mode:
@@ -334,6 +366,7 @@ def get_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool]:
 
     cache_cfg = cfg.get("cache", {}) or {}
     ttl = float(cache_cfg.get("result_ttl_s", 1800))
+    stale_after = float(cache_cfg.get("stale_after_seconds", 7200))
     with _MEM_LOCK:
         cached = _mem_snapshot
         if cached is None:
@@ -342,38 +375,53 @@ def get_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool]:
                 _mem_snapshot = cached
     if cached is not None:
         age = _snapshot_age_seconds(cached, ctx.now_utc)
-        if age is not None and age <= ttl:
-            return cached, age > float(cache_cfg.get("stale_after_seconds", 7200))
-    try:
-        snap = compute_real_snapshot(ctx)
-    except AppError:
-        raise
-    except UpstreamTimeout as exc:
+        stale = age is not None and age > stale_after
+        if age is None or age <= ttl:
+            return cached, stale
+        # 结果过期：立即返回上次结果，后台刷新（避免页面等待完整计算）
+        _refresh_async(ctx)
+        return cached, stale
+
+    with _COMPUTE_LOCK:
+        # 等锁期间其他请求可能已完成计算/刷新
+        with _MEM_LOCK:
+            cached = _mem_snapshot or _load_persisted_snapshot(ctx)
         if cached is not None:
-            return cached, True
-        raise AppError("UPSTREAM_TIMEOUT", 504, "上游数据源超时", "轨道预警上游请求超时，请稍后重试", retryable=True) from exc
-    except UpstreamError as exc:
-        if cached is not None:
-            return cached, True
-        raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "轨道预警上游数据获取失败", retryable=True) from exc
-    except Exception as exc:  # noqa: BLE001 - 不泄露上游细节/URL
-        logger.warning("orbit 真实计算失败：%s", type(exc).__name__)
-        if cached is not None:
-            return cached, True
-        raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "轨道预警计算失败，请稍后重试", retryable=True) from exc
-    with _MEM_LOCK:
-        _mem_snapshot = snap
-    _persist_snapshot(ctx, snap)
-    _write_artifact(ctx, snap)
-    return snap, False
+            age = _snapshot_age_seconds(cached, ctx.now_utc)
+            if age is None or age <= ttl:
+                return cached, age is not None and age > stale_after
+        try:
+            snap = compute_real_snapshot(ctx)
+        except AppError:
+            raise
+        except UpstreamTimeout as exc:
+            if cached is not None:
+                return cached, True
+            raise AppError("UPSTREAM_TIMEOUT", 504, "上游数据源超时", "轨道预警上游请求超时，请稍后重试", retryable=True) from exc
+        except UpstreamError as exc:
+            if cached is not None:
+                return cached, True
+            raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "轨道预警上游数据获取失败", retryable=True) from exc
+        except Exception as exc:  # noqa: BLE001 - 不泄露上游细节/URL
+            logger.warning("orbit 真实计算失败：%s", type(exc).__name__)
+            if cached is not None:
+                return cached, True
+            raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "轨道预警计算失败，请稍后重试", retryable=True) from exc
+        with _MEM_LOCK:
+            _mem_snapshot = snap
+        _persist_snapshot(ctx, snap)
+        _write_artifact(ctx, snap)
+        return snap, False
 
 
 def get_cached_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool] | None:
-    """summary/alerts 专用：只读最近结果/fixture，绝不触发真实全量算法。"""
+    """summary/alerts 专用：只读最近结果/fixture；过期时触发后台刷新，但绝不阻塞等待。"""
     global _mem_snapshot
     if ctx.demo_mode:
         return build_demo_snapshot(ctx), False
     cfg = load_orbit_config()
+    cache_cfg = cfg.get("cache", {}) or {}
+    ttl = float(cache_cfg.get("result_ttl_s", 1800))
     with _MEM_LOCK:
         cached = _mem_snapshot or _load_persisted_snapshot(ctx)
         if cached is not None:
@@ -381,7 +429,9 @@ def get_cached_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool] | N
     if cached is None:
         return None
     age = _snapshot_age_seconds(cached, ctx.now_utc)
-    stale = age is not None and age > float((cfg.get("cache", {}) or {}).get("stale_after_seconds", 7200))
+    stale = age is not None and age > float(cache_cfg.get("stale_after_seconds", 7200))
+    if age is None or age > ttl:
+        _refresh_async(ctx)
     return cached, stale
 
 
@@ -560,7 +610,55 @@ def _space_weather_panel(cfg: dict[str, Any], snapshot: dict[str, Any], ctx: Pla
     )
 
 
-def _decay_chart(cfg: dict[str, Any], snapshot: dict[str, Any], sat: dict[str, Any], ctx: PlatformContext) -> ChartSpec:
+def _satellite_omm(cfg: dict[str, Any], sat: dict[str, Any], ctx: PlatformContext) -> dict[str, Any] | None:
+    """读取卫星 OMM/TLE：主星用模块内 TLE 文件；其余优先本地缓存，仅在真实模式尝试 CelesTrak。"""
+    tle_file = sat.get("tle_file")
+    if tle_file:
+        path = MODULE_DIR / str(tle_file)
+        if path.is_file():
+            try:
+                return cw_ephemeris.load_tle_file(path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("读取 %s 的 TLE 失败：%s", sat["satellite_id"], type(exc).__name__)
+    if ctx.demo_mode:
+        return None
+    try:
+        cache_dir = _result_dir(ctx) / "cache"
+        return cw_ephemeris.fetch_omm_catnr(int(sat["norad_id"]), cache_dir, 24.0, timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("获取 %s 的 TLE/OMM 失败：%s", sat["satellite_id"], type(exc).__name__)
+        return None
+
+
+def _prediction_points(cfg: dict[str, Any], sat: dict[str, Any], ctx: PlatformContext,
+                       horizon_days: int) -> list[ChartPoint]:
+    """用 SGP4 对选中卫星做未来 N 天轨道高度外推（每 6 小时一点）。"""
+    omm = _satellite_omm(cfg, sat, ctx)
+    if omm is None:
+        return []
+    try:
+        satrec, _epoch_jd = cw_propagate.omm_to_satrec(omm)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("构造 %s 的 SGP4 失败：%s", sat["satellite_id"], type(exc).__name__)
+        return []
+    start = ctx.now_utc
+    step_s = 6 * 3600
+    jd, fr = cw_propagate.make_grid(start, float(horizon_days * 24), float(step_s))
+    points: list[ChartPoint] = []
+    for i in range(len(jd)):
+        value: float | None = None
+        try:
+            err, r, _v = cw_propagate.propagate_one(satrec, float(jd[i]), float(fr[i]))
+            if err == 0:
+                value = round(cw_propagate.geocentric_alt_km(r), 2)
+        except Exception:  # noqa: BLE001 - 单点失败按缺测断线
+            value = None
+        points.append(ChartPoint(time_utc=start + timedelta(seconds=step_s * i), value=value))
+    return points
+
+
+def _decay_chart(cfg: dict[str, Any], snapshot: dict[str, Any], sat: dict[str, Any],
+                 ctx: PlatformContext, days: int | None = None) -> ChartSpec:
     demo = bool(snapshot.get("demo_mode"))
     decay = snapshot.get("decay", {}) or {}
     series_list = decay.get("series", []) or []
@@ -599,17 +697,40 @@ def _decay_chart(cfg: dict[str, Any], snapshot: dict[str, Any], sat: dict[str, A
             time_utc=_as_utc(flares[0].get("max_time"), ctx.now_utc),
             label=f"{cls} 耀斑", severity="warning" if cls.startswith(("M", "X")) else "watch",
         ))
-    if points:
-        t_min, t_max = clean[0].time_utc, clean[-1].time_utc
-        annotations = [a for a in annotations if t_min <= a.time_utc <= t_max]
 
+    chart_id = f"orbit.decay.{sat['satellite_id']}"
+    if clean:
+        if points:
+            t_min, t_max = clean[0].time_utc, clean[-1].time_utc
+            annotations = [a for a in annotations if t_min <= a.time_utc <= t_max]
+        title = f"{sat['name']} 半长轴高度演化"
+        subtitle = "历史 TLE 快照 · 高度=a−6378.137 km" + (" · 示例数据" if demo else "")
+        y_label = "半长轴高度"
+        series_label = "半长轴高度"
+        return ChartSpec(
+            chart_id=chart_id, title=title, subtitle=subtitle,
+            y_axis=YAxis(label=y_label, unit="km"),
+            series=[ChartSeries(id="altitude_km", label=series_label, type="line", points=clean)],
+            thresholds=[], annotations=annotations,
+        )
+
+    # 无历史衰减序列（如 MEO 主星 01A/01B）：用 SGP4 做未来 N 天高度外推
+    horizon = int(days if days is not None else (cfg.get("screening", {}) or {}).get("horizon_days", 7))
+    pred = _prediction_points(cfg, sat, ctx, horizon)
+    subtitle = (
+        f"外推窗口 {horizon} 天 · 高度=地心距−6378.137 km · SGP4(WGS-72 TEME)"
+        + (" · 示例数据" if demo else "")
+    )
+    values = [p.value for p in pred if p.value is not None]
+    if values:
+        subtitle += f" · 高度范围 {min(values):.0f}–{max(values):.0f} km"
     return ChartSpec(
-        chart_id=f"orbit.decay.{sat['satellite_id']}",
-        title=f"{sat['name']} 半长轴高度演化",
-        subtitle=("历史 TLE 快照 · 高度=a−6378.137 km · 示例数据" if demo else "历史 TLE 快照 · 高度=a−6378.137 km"),
-        y_axis=YAxis(label="半长轴高度", unit="km"),
-        series=[ChartSeries(id="altitude_km", label="半长轴高度", type="line", points=clean)],
-        thresholds=[], annotations=annotations,
+        chart_id=chart_id,
+        title=f"{sat['name']} 未来{horizon}天轨道高度外推（SGP4）",
+        subtitle=subtitle,
+        y_axis=YAxis(label="轨道高度", unit="km"),
+        series=[ChartSeries(id="altitude_km", label="轨道高度", type="line", points=pred)],
+        thresholds=[], annotations=[],
     )
 
 
@@ -704,7 +825,9 @@ def get_overview(ctx: PlatformContext, window_days: int | None = None,
     start = ctx.now_utc
     window = TimeWindow(start_utc=start, end_utc=start + timedelta(days=days))
     panel = _space_weather_panel(cfg, snapshot, ctx)
-    events = _filter_events(cfg, snapshot, ctx, days)
+    # 选中主星时，KPI/计数/最小距离与事件表都按该主星过滤（01A/01B 数据一致）
+    sat_filter = sat["satellite_id"] if sat["role"] == "primary" else None
+    events = _filter_events(cfg, snapshot, ctx, days, sat_filter)
     alert_n = sum(1 for e in events if e.get("level") != "blue")
     monitor_n = len(events) - alert_n
     min_miss = min((float(e["miss_distance_km"]) for e in events), default=None)
@@ -742,7 +865,7 @@ def get_overview(ctx: PlatformContext, window_days: int | None = None,
         kpis=kpis, space_weather=panel,
         satellites=_satellite_options(cfg, snapshot),
         selected_satellite_id=sat["satellite_id"],
-        decay_chart=_decay_chart(cfg, snapshot, sat, ctx),
+        decay_chart=_decay_chart(cfg, snapshot, sat, ctx, days=days),
         alert_event_count=alert_n, monitor_event_count=monitor_n,
         min_miss_distance_km=round(min_miss, 4) if min_miss is not None else None,
         sources=_source_refs(ctx, cfg, snapshot),

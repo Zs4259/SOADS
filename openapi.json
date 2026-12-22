@@ -209,6 +209,30 @@
         "title": "Antenna",
         "type": "object"
       },
+      "AntennaCount": {
+        "properties": {
+          "ka": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Ka",
+            "type": "integer"
+          },
+          "s": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "S",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "AntennaCount",
+        "type": "object"
+      },
       "AppInfo": {
         "properties": {
           "name": {
@@ -978,6 +1002,69 @@
         "title": "ConjunctionList",
         "type": "object"
       },
+      "EndpointInfo": {
+        "properties": {
+          "method": {
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "title": "EndpointInfo",
+        "type": "object"
+      },
+      "EndpointsResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EndpointInfo"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "generated_at_utc",
+          "as_of_utc"
+        ],
+        "title": "EndpointsResponse",
+        "type": "object"
+      },
       "EntityRef": {
         "properties": {
           "id": {
@@ -1386,6 +1473,67 @@
           "value"
         ],
         "title": "KpiItem",
+        "type": "object"
+      },
+      "LogEntry": {
+        "properties": {
+          "level": {
+            "minLength": 1,
+            "title": "Level",
+            "type": "string"
+          },
+          "logger": {
+            "minLength": 1,
+            "title": "Logger",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time_utc",
+          "level",
+          "logger",
+          "message"
+        ],
+        "title": "LogEntry",
+        "type": "object"
+      },
+      "LogsResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "generated_at_utc",
+          "as_of_utc"
+        ],
+        "title": "LogsResponse",
         "type": "object"
       },
       "MapLegendItem": {
@@ -1946,6 +2094,103 @@
         "title": "PublicConfig",
         "type": "object"
       },
+      "RadarFrame": {
+        "properties": {
+          "frame_id": {
+            "minLength": 1,
+            "title": "Frame Id",
+            "type": "string"
+          },
+          "tile_url_template": {
+            "minLength": 1,
+            "title": "Tile Url Template",
+            "type": "string"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame_id",
+          "time_utc",
+          "tile_url_template"
+        ],
+        "title": "RadarFrame",
+        "type": "object"
+      },
+      "RadarFrames": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "attribution": {
+            "default": "雷达 © RainViewer · 底图 © Esri",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "basemap_url_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basemap Url Template"
+          },
+          "demo_mode": {
+            "default": false,
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/RadarFrame"
+            },
+            "title": "Frames",
+            "type": "array"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "max_zoom": {
+            "default": 8,
+            "title": "Max Zoom",
+            "type": "integer"
+          },
+          "min_zoom": {
+            "default": 3,
+            "title": "Min Zoom",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "available"
+        ],
+        "title": "RadarFrames",
+        "type": "object"
+      },
       "Recommendation": {
         "properties": {
           "priority": {
@@ -2457,6 +2702,246 @@
         "title": "Station",
         "type": "object"
       },
+      "StationWeather": {
+        "properties": {
+          "alt_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alt M"
+          },
+          "antennas": {
+            "$ref": "#/components/schemas/AntennaCount"
+          },
+          "forecast_max_gust_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Max Gust At Utc"
+          },
+          "forecast_max_gust_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Max Gust Ms"
+          },
+          "forecast_max_rain_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Max Rain At Utc"
+          },
+          "forecast_max_rain_mm_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Max Rain Mm H"
+          },
+          "forecast_source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Source Name"
+          },
+          "gust_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Gust Severity",
+            "type": "string"
+          },
+          "gust_source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gust Source Name"
+          },
+          "lat_deg": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat Deg",
+            "type": "number"
+          },
+          "lon_deg": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon Deg",
+            "type": "number"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "observed_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At Utc"
+          },
+          "precip_rate_mm_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precip Rate Mm H"
+          },
+          "precip_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precip Type"
+          },
+          "rain_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Rain Severity",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "station_id": {
+            "minLength": 1,
+            "title": "Station Id",
+            "type": "string"
+          },
+          "status_label": {
+            "default": "正常",
+            "title": "Status Label",
+            "type": "string"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature C"
+          },
+          "wind_gust_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wind Gust Ms"
+          },
+          "wind_speed_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wind Speed Ms"
+          }
+        },
+        "required": [
+          "station_id",
+          "name",
+          "lat_deg",
+          "lon_deg"
+        ],
+        "title": "StationWeather",
+        "type": "object"
+      },
       "TargetRef": {
         "properties": {
           "cospar_id": {
@@ -2574,6 +3059,98 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WeatherOverview": {
+        "properties": {
+          "alert_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Alert Count",
+            "type": "integer"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "forecast_hours": {
+            "maximum": 72.0,
+            "minimum": 1.0,
+            "title": "Forecast Hours",
+            "type": "integer"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/KpiItem"
+            },
+            "maxItems": 6,
+            "title": "Kpis",
+            "type": "array"
+          },
+          "map": {
+            "$ref": "#/components/schemas/MapSpec"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "radar_available": {
+            "default": false,
+            "title": "Radar Available",
+            "type": "boolean"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stations": {
+            "items": {
+              "$ref": "#/components/schemas/StationWeather"
+            },
+            "title": "Stations",
+            "type": "array"
+          },
+          "window": {
+            "$ref": "#/components/schemas/TimeWindow"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "window",
+          "forecast_hours",
+          "demo_mode",
+          "map"
+        ],
+        "title": "WeatherOverview",
         "type": "object"
       },
       "YAxis": {
@@ -3106,6 +3683,97 @@
         ]
       }
     },
+    "/api/v1/platform/endpoints": {
+      "get": {
+        "operationId": "platform_endpoints_api_v1_platform_endpoints_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "后端接口清单（接口与日志页展示）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/logs": {
+      "get": {
+        "operationId": "platform_logs_api_v1_platform_logs_get",
+        "parameters": [
+          {
+            "description": "最低日志级别过滤",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "DEBUG",
+                    "INFO",
+                    "WARNING",
+                    "ERROR",
+                    "CRITICAL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最低日志级别过滤",
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "后端运行日志（内存缓冲最近 500 条）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
     "/api/v1/platform/overview": {
       "get": {
         "operationId": "platform_overview_api_v1_platform_overview_get",
@@ -3148,11 +3816,175 @@
         ]
       }
     },
-    "/api/v1/weather/demo-series": {
+    "/api/v1/weather/overview": {
       "get": {
-        "operationId": "demo_series_api_v1_weather_demo_series_get",
+        "operationId": "overview_api_v1_weather_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeatherOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "气象态势总览（站点实况 + 24h 预报峰值 + 地图）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/radar/basemap/{z}/{x}/{y}": {
+      "get": {
+        "operationId": "basemap_tile_api_v1_weather_radar_basemap__z___x___y__get",
         "parameters": [
           {
+            "in": "path",
+            "name": "z",
+            "required": true,
+            "schema": {
+              "title": "Z",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "title": "X",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "title": "Y",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "雷达底图瓦片代理（Esri，JPEG）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/radar/frames": {
+      "get": {
+        "operationId": "radar_frames_api_v1_weather_radar_frames_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RadarFrames"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "雷达帧列表（RainViewer，经后端代理）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/radar/tiles/{frame_id}/{z}/{x}/{y}": {
+      "get": {
+        "operationId": "radar_tile_api_v1_weather_radar_tiles__frame_id___z___x___y__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "frame_id",
+            "required": true,
+            "schema": {
+              "title": "Frame Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "z",
+            "required": true,
+            "schema": {
+              "title": "Z",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "x",
+            "required": true,
+            "schema": {
+              "title": "X",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "y",
+            "required": true,
+            "schema": {
+              "title": "Y",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "雷达瓦片代理（RainViewer PNG）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/series": {
+      "get": {
+        "operationId": "series_api_v1_weather_series_get",
+        "parameters": [
+          {
+            "description": "站点 ID（缺省取主数据第一个站点）",
             "in": "query",
             "name": "station_id",
             "required": false,
@@ -3165,19 +3997,25 @@
                   "type": "null"
                 }
               ],
+              "description": "站点 ID（缺省取主数据第一个站点）",
               "title": "Station Id"
             }
           },
           {
+            "description": "rain_rate | wind_gust | rain_fade",
             "in": "query",
-            "name": "hours",
+            "name": "metric",
             "required": false,
             "schema": {
-              "default": 72,
-              "maximum": 72,
-              "minimum": 1,
-              "title": "Hours",
-              "type": "integer"
+              "default": "rain_rate",
+              "description": "rain_rate | wind_gust | rain_fade",
+              "enum": [
+                "rain_rate",
+                "wind_gust",
+                "rain_fade"
+              ],
+              "title": "Metric",
+              "type": "string"
             }
           }
         ],
@@ -3203,28 +4041,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "示例雨衰趋势（示例数据）",
-        "tags": [
-          "气象态势"
-        ]
-      }
-    },
-    "/api/v1/weather/station-status": {
-      "get": {
-        "operationId": "station_status_api_v1_weather_station_status_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MapSpec"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "示例站点状态（示例数据）",
+        "summary": "站点降雨率/阵风/Ka 雨衰趋势（ChartSpec 单 Y 轴）",
         "tags": [
           "气象态势"
         ]

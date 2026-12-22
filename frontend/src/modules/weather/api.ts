@@ -1,15 +1,41 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, toApiError, unwrap } from "@/platform/api/client";
+import type { components } from "@/platform/api/schema";
 
-/** 示例雨衰趋势（ChartSpec）；错误统一 throw toApiError(error)。 */
-export function useDemoSeries(stationId?: string, hours = 72) {
+type Schemas = components["schemas"];
+
+export type WeatherOverview = Schemas["WeatherOverview"];
+export type StationWeather = Schemas["StationWeather"];
+export type RadarFrames = Schemas["RadarFrames"];
+export type ChartSpec = Schemas["ChartSpec"];
+export type WeatherMetric = "rain_rate" | "wind_gust" | "rain_fade";
+
+/** 气象态势总览（站点实况 + 24h 预报峰值 + 地图标记）。 */
+export function useWeatherOverview(refreshMs = 60_000) {
   return useQuery({
-    queryKey: ["weather", "demo-series", stationId ?? "", hours],
+    queryKey: ["weather", "overview"],
+    queryFn: async () => {
+      try {
+        return await unwrap(api.GET("/api/v1/weather/overview"));
+      } catch (error) {
+        throw toApiError(error);
+      }
+    },
+    refetchInterval: refreshMs,
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** 站点趋势（ChartSpec 单 Y 轴）：降雨率 mm/h、阵风 m/s 或 Ka 雨衰 dB。 */
+export function useWeatherSeries(stationId: string | undefined, metric: WeatherMetric) {
+  return useQuery({
+    queryKey: ["weather", "series", stationId ?? "", metric],
+    enabled: Boolean(stationId),
     queryFn: async () => {
       try {
         return await unwrap(
-          api.GET("/api/v1/weather/demo-series", {
-            params: { query: { station_id: stationId, hours } },
+          api.GET("/api/v1/weather/series", {
+            params: { query: { station_id: stationId, metric } },
           }),
         );
       } catch (error) {
@@ -20,16 +46,18 @@ export function useDemoSeries(stationId?: string, hours = 72) {
   });
 }
 
-/** 示例站点状态地图（MapSpec）。 */
-export function useStationStatus() {
+/** 雷达帧列表（RainViewer，经后端代理；演示模式不可用）。 */
+export function useRadarFrames() {
   return useQuery({
-    queryKey: ["weather", "station-status"],
+    queryKey: ["weather", "radar", "frames"],
     queryFn: async () => {
       try {
-        return await unwrap(api.GET("/api/v1/weather/station-status"));
+        return await unwrap(api.GET("/api/v1/weather/radar/frames"));
       } catch (error) {
         throw toApiError(error);
       }
     },
+    staleTime: 2 * 60_000,
+    refetchInterval: 5 * 60_000,
   });
 }

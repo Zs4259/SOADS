@@ -191,6 +191,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/endpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 后端接口清单（接口与日志页展示） */
+        get: operations["platform_endpoints_api_v1_platform_endpoints_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 后端运行日志（内存缓冲最近 500 条） */
+        get: operations["platform_logs_api_v1_platform_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/platform/overview": {
         parameters: {
             query?: never;
@@ -225,15 +259,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/weather/demo-series": {
+    "/api/v1/weather/overview": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 示例雨衰趋势（示例数据） */
-        get: operations["demo_series_api_v1_weather_demo_series_get"];
+        /** 气象态势总览（站点实况 + 24h 预报峰值 + 地图） */
+        get: operations["overview_api_v1_weather_overview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -242,15 +276,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/weather/station-status": {
+    "/api/v1/weather/radar/basemap/{z}/{x}/{y}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 示例站点状态（示例数据） */
-        get: operations["station_status_api_v1_weather_station_status_get"];
+        /** 雷达底图瓦片代理（Esri，JPEG） */
+        get: operations["basemap_tile_api_v1_weather_radar_basemap__z___x___y__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/weather/radar/frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 雷达帧列表（RainViewer，经后端代理） */
+        get: operations["radar_frames_api_v1_weather_radar_frames_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/weather/radar/tiles/{frame_id}/{z}/{x}/{y}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 雷达瓦片代理（RainViewer PNG） */
+        get: operations["radar_tile_api_v1_weather_radar_tiles__frame_id___z___x___y__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/weather/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 站点降雨率/阵风/Ka 雨衰趋势（ChartSpec 单 Y 轴） */
+        get: operations["series_api_v1_weather_series_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -349,6 +434,24 @@ export interface components {
             role: string;
             /** Station Id */
             station_id: string;
+        };
+        /** AntennaCount */
+        AntennaCount: {
+            /**
+             * Ka
+             * @default 0
+             */
+            ka: number;
+            /**
+             * S
+             * @default 0
+             */
+            s: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** AppInfo */
         AppInfo: {
@@ -624,6 +727,31 @@ export interface components {
             total: number;
             window: components["schemas"]["TimeWindow"];
         };
+        /** EndpointInfo */
+        EndpointInfo: {
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Tags */
+            tags?: string[];
+        };
+        /** EndpointsResponse */
+        EndpointsResponse: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Items */
+            items: components["schemas"]["EndpointInfo"][];
+            /** Total */
+            total: number;
+        };
         /** EntityRef */
         EntityRef: {
             /** Id */
@@ -779,6 +907,28 @@ export interface components {
             unit?: string | null;
             /** Value */
             value: number | string | null;
+        };
+        /** LogEntry */
+        LogEntry: {
+            /** Level */
+            level: string;
+            /** Logger */
+            logger: string;
+            /** Message */
+            message: string;
+            /** Time Utc */
+            time_utc: string;
+        };
+        /** LogsResponse */
+        LogsResponse: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Items */
+            items: components["schemas"]["LogEntry"][];
+            /** Total */
+            total: number;
         };
         /** MapLegendItem */
         MapLegendItem: {
@@ -979,6 +1129,50 @@ export interface components {
             /** Refresh Seconds */
             refresh_seconds: number;
         };
+        /** RadarFrame */
+        RadarFrame: {
+            /** Frame Id */
+            frame_id: string;
+            /** Tile Url Template */
+            tile_url_template: string;
+            /** Time Utc */
+            time_utc: string;
+        };
+        /** RadarFrames */
+        RadarFrames: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /**
+             * Attribution
+             * @default 雷达 © RainViewer · 底图 © Esri
+             */
+            attribution: string;
+            /** Available */
+            available: boolean;
+            /** Basemap Url Template */
+            basemap_url_template?: string | null;
+            /**
+             * Demo Mode
+             * @default false
+             */
+            demo_mode: boolean;
+            /** Frames */
+            frames?: components["schemas"]["RadarFrame"][];
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /**
+             * Max Zoom
+             * @default 8
+             */
+            max_zoom: number;
+            /**
+             * Min Zoom
+             * @default 3
+             */
+            min_zoom: number;
+            /** Note */
+            note?: string | null;
+        };
         /** Recommendation */
         Recommendation: {
             /**
@@ -1161,6 +1355,71 @@ export interface components {
             /** Region */
             region?: string | null;
         };
+        /** StationWeather */
+        StationWeather: {
+            /** Alt M */
+            alt_m?: number | null;
+            antennas?: components["schemas"]["AntennaCount"];
+            /** Forecast Max Gust At Utc */
+            forecast_max_gust_at_utc?: string | null;
+            /** Forecast Max Gust Ms */
+            forecast_max_gust_ms?: number | null;
+            /** Forecast Max Rain At Utc */
+            forecast_max_rain_at_utc?: string | null;
+            /** Forecast Max Rain Mm H */
+            forecast_max_rain_mm_h?: number | null;
+            /** Forecast Source Name */
+            forecast_source_name?: string | null;
+            /**
+             * Gust Severity
+             * @default info
+             * @enum {string}
+             */
+            gust_severity: "info" | "watch" | "warning" | "critical";
+            /** Gust Source Name */
+            gust_source_name?: string | null;
+            /** Lat Deg */
+            lat_deg: number;
+            /** Lon Deg */
+            lon_deg: number;
+            /** Name */
+            name: string;
+            /** Observed At Utc */
+            observed_at_utc?: string | null;
+            /** Precip Rate Mm H */
+            precip_rate_mm_h?: number | null;
+            /** Precip Type */
+            precip_type?: string | null;
+            /**
+             * Rain Severity
+             * @default info
+             * @enum {string}
+             */
+            rain_severity: "info" | "watch" | "warning" | "critical";
+            /** Region */
+            region?: string | null;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Source Name */
+            source_name?: string | null;
+            /** Station Id */
+            station_id: string;
+            /**
+             * Status Label
+             * @default 正常
+             */
+            status_label: string;
+            /** Temperature C */
+            temperature_c?: number | null;
+            /** Wind Gust Ms */
+            wind_gust_ms?: number | null;
+            /** Wind Speed Ms */
+            wind_speed_ms?: number | null;
+        };
         /** TargetRef */
         TargetRef: {
             /** Cospar Id */
@@ -1199,6 +1458,47 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WeatherOverview */
+        WeatherOverview: {
+            /**
+             * Alert Count
+             * @default 0
+             */
+            alert_count: number;
+            /** As Of Utc */
+            as_of_utc: string;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Demo Mode */
+            demo_mode: boolean;
+            /** Forecast Hours */
+            forecast_hours: number;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Kpis */
+            kpis?: components["schemas"]["KpiItem"][];
+            map: components["schemas"]["MapSpec"];
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Radar Available
+             * @default false
+             */
+            radar_available: boolean;
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Stations */
+            stations?: components["schemas"]["StationWeather"][];
+            window: components["schemas"]["TimeWindow"];
         };
         /** YAxis */
         YAxis: {
@@ -1531,6 +1831,59 @@ export interface operations {
             };
         };
     };
+    platform_endpoints_api_v1_platform_endpoints_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndpointsResponse"];
+                };
+            };
+        };
+    };
+    platform_logs_api_v1_platform_logs_get: {
+        parameters: {
+            query?: {
+                /** @description 最低日志级别过滤 */
+                level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     platform_overview_api_v1_platform_overview_get: {
         parameters: {
             query?: never;
@@ -1571,11 +1924,120 @@ export interface operations {
             };
         };
     };
-    demo_series_api_v1_weather_demo_series_get: {
+    overview_api_v1_weather_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeatherOverview"];
+                };
+            };
+        };
+    };
+    basemap_tile_api_v1_weather_radar_basemap__z___x___y__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    radar_frames_api_v1_weather_radar_frames_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadarFrames"];
+                };
+            };
+        };
+    };
+    radar_tile_api_v1_weather_radar_tiles__frame_id___z___x___y__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                frame_id: number;
+                z: number;
+                x: number;
+                y: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    series_api_v1_weather_series_get: {
         parameters: {
             query?: {
+                /** @description 站点 ID（缺省取主数据第一个站点） */
                 station_id?: string | null;
-                hours?: number;
+                /** @description rain_rate | wind_gust | rain_fade */
+                metric?: "rain_rate" | "wind_gust" | "rain_fade";
             };
             header?: never;
             path?: never;
@@ -1599,26 +2061,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    station_status_api_v1_weather_station_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MapSpec"];
                 };
             };
         };

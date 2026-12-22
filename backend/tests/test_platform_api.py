@@ -96,15 +96,17 @@ def test_catalog_endpoint(client):
     resp = client.get("/api/v1/platform/catalog")
     assert resp.status_code == 200
     body = resp.json()
-    assert len(body["stations"]) == 5
-    assert len(body["antennas"]) == 12
+    assert len(body["stations"]) == 4
+    assert len(body["antennas"]) == 17
     assert len(body["satellites"]) == 9
     station_ids = {s["id"] for s in body["stations"]}
-    assert station_ids == {"ST-GZ", "ST-KS", "ST-HRB", "ST-LXA", "ST-SY"}
+    assert station_ids == {"ST-KSH", "ST-HS", "ST-JMS", "ST-HN"}
     for antenna in body["antennas"]:
         assert antenna["station_id"] in station_ids
-    gz = next(a for a in body["antennas"] if a["id"] == "ANT-GZ-KA-01")
-    assert gz["engineering_limits"]["rain_margin_db"] == 6.0
+    ksh = next(s for s in body["stations"] if s["id"] == "ST-KSH")
+    assert ksh["lat_deg"] == 39.47 and ksh["lon_deg"] == 75.99 and ksh["alt_m"] == 1289
+    hn_ka = [a for a in body["antennas"] if a["station_id"] == "ST-HN" and a["band"] == "ka"]
+    assert len(hn_ka) == 2
     assert all(isinstance(s["norad_id"], int) for s in body["satellites"])
 
 
@@ -125,9 +127,9 @@ def test_overview_endpoint_and_artifacts_written(client, demo_config):
     assert summary["window"]["start_utc"] == DEMO_AS_OF
     assert summary["headline"]
     assert len(summary["kpis"]) <= 6
-    # 告警：critical 在前，watch 在后
-    assert [a["severity"] for a in body["alerts"]] == ["critical", "watch"]
-    assert body["alert_counts"] == {"info": 0, "watch": 1, "warning": 0, "critical": 1}
+    # 告警：critical 在前，随后 warning、watch
+    assert [a["severity"] for a in body["alerts"]] == ["critical", "warning", "watch", "watch"]
+    assert body["alert_counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
     for alert in body["alerts"]:
         assert alert["deep_link"].startswith("/m/weather")
         assert ISO_Z.match(alert["valid_from_utc"]) and ISO_Z.match(alert["valid_to_utc"])
@@ -148,27 +150,27 @@ def test_alerts_endpoint_filters_and_validation(client):
     assert resp.status_code == 200
     body = resp.json()
     assert set(body.keys()) == {"items", "total", "generated_at_utc", "as_of_utc", "counts"}
-    assert body["total"] == 2
-    assert [a["severity"] for a in body["items"]] == ["critical", "watch"]
-    assert body["counts"] == {"info": 0, "watch": 1, "warning": 0, "critical": 1}
+    assert body["total"] == 4
+    assert [a["severity"] for a in body["items"]] == ["critical", "warning", "watch", "watch"]
+    assert body["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
 
     critical = client.get("/api/v1/platform/alerts", params={"severity": "critical"}).json()
     assert critical["total"] == 1
     assert critical["items"][0]["severity"] == "critical"
     # counts 是过滤前的全局计数
-    assert critical["counts"] == {"info": 0, "watch": 1, "warning": 0, "critical": 1}
+    assert critical["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
 
     by_module = client.get("/api/v1/platform/alerts", params={"module_id": "weather"}).json()
-    assert by_module["total"] == 2
+    assert by_module["total"] == 4
     unknown = client.get("/api/v1/platform/alerts", params={"module_id": "orbit"}).json()
     assert unknown["total"] == 0 and unknown["items"] == []
-    assert unknown["counts"] == {"info": 0, "watch": 1, "warning": 0, "critical": 1}
+    assert unknown["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
 
     limited = client.get("/api/v1/platform/alerts", params={"limit": 1}).json()
-    assert limited["total"] == 2 and len(limited["items"]) == 1
+    assert limited["total"] == 4 and len(limited["items"]) == 1
     assert limited["items"][0]["severity"] == "critical"
     offset = client.get("/api/v1/platform/alerts", params={"limit": 1, "offset": 1}).json()
-    assert offset["items"][0]["severity"] == "watch"
+    assert offset["items"][0]["severity"] == "warning"
 
     bad_sev = client.get("/api/v1/platform/alerts", params={"severity": "fatal"})
     body = assert_problem(bad_sev, 422, "VALIDATION_ERROR")
@@ -210,47 +212,85 @@ def test_artifacts_endpoint_and_path_safety(client):
         assert r.headers["content-type"].startswith("application/problem+json")
 
 
-def test_weather_demo_series_endpoint(client):
-    resp = client.get("/api/v1/weather/demo-series")
+def test_weather_overview_endpoint_demo(client):
+    resp = client.get("/api/v1/weather/overview")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["chart_id"] == "weather.rain_fade_trend"
-    assert body["y_axis"] == {"label": "雨衰", "unit": "dB"}
-    assert body["subtitle"] and "广州站" in body["subtitle"]
-    series = body["series"][0]
-    assert series["id"] == "attenuation" and series["type"] == "line"
-    points = series["points"]
-    assert len(points) == 72
-    times = [p["time_utc"] for p in points]
+    assert body["demo_mode"] is True and body["stale"] is False
+    assert body["radar_available"] is False
+    assert body["window"] == {"start_utc": DEMO_AS_OF, "end_utc": "2026-12-22T01:00:00Z"}
+    assert len(body["stations"]) == 4
+    assert len(body["kpis"]) <= 6
+    hn = next(s for s in body["stations"] if s["station_id"] == "ST-HN")
+    assert hn["name"] == "海南"
+    assert hn["precip_rate_mm_h"] == 26.0 and hn["wind_gust_ms"] == 18.6
+    assert hn["severity"] == "critical"
+    assert hn["antennas"] == {"ka": 2, "s": 2, "total": 4}
+    ksh = next(s for s in body["stations"] if s["station_id"] == "ST-KSH")
+    assert ksh["antennas"]["s"] == 3
+    assert ksh["observed_at_utc"] == DEMO_AS_OF
+    assert body["map"]["map_id"] == "weather.station_status"
+    assert len(body["map"]["markers"]) == 4
+    assert body["alert_count"] == 4
+    assert body["sources"][0]["name"] == "示例数据"
+    assert "示例数据" in (body["notes"] or "")
+
+
+def test_weather_series_endpoint(client):
+    for metric, unit, count in (("rain_rate", "mm/h", 24), ("wind_gust", "m/s", 24), ("rain_fade", "dB", 6)):
+        resp = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": metric})
+        assert resp.status_code == 200, metric
+        body = resp.json()
+        assert body["y_axis"]["unit"] == unit
+        points = body["series"][0]["points"]
+        assert len(points) == count
+        times = [p["time_utc"] for p in points]
+        assert all(ISO_Z.match(t) for t in times)
+        assert times == sorted(times) and len(set(times)) == len(times)
+        assert "示例数据" in body["subtitle"]
+        assert body["thresholds"]
+    fade = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_fade"}).json()
+    assert fade["thresholds"] == [{"value": 6.0, "label": "链路余量", "severity": "critical"}]
+    assert fade["annotations"][0]["label"] == "峰值 8.9 dB"
+    default = client.get("/api/v1/weather/series").json()
+    assert "喀什" in default["subtitle"]
+
+    assert_problem(client.get("/api/v1/weather/series", params={"station_id": "ST-NOPE"}), 404, "NOT_FOUND")
+    assert_problem(client.get("/api/v1/weather/series", params={"metric": "bogus"}), 422, "VALIDATION_ERROR")
+
+
+def test_weather_radar_frames_demo_unavailable(client):
+    resp = client.get("/api/v1/weather/radar/frames")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["available"] is False and body["demo_mode"] is True and body["frames"] == []
+    assert_problem(client.get("/api/v1/weather/radar/tiles/1/4/13/6"), 404, "NOT_FOUND")
+    assert_problem(client.get("/api/v1/weather/radar/basemap/4/13/6"), 404, "NOT_FOUND")
+
+
+def test_platform_logs_and_endpoints(client):
+    assert client.get("/api/v1/platform/overview").status_code == 200
+    logs = client.get("/api/v1/platform/logs", params={"limit": 50})
+    assert logs.status_code == 200
+    body = logs.json()
+    assert set(body.keys()) == {"items", "total", "generated_at_utc", "as_of_utc"}
+    assert body["total"] == len(body["items"]) and 1 <= body["total"] <= 50
+    assert any(e["logger"].startswith("soads.") for e in body["items"])
+    times = [e["time_utc"] for e in body["items"]]
     assert all(ISO_Z.match(t) for t in times)
-    assert times == sorted(times) and len(set(times)) == len(times)
-    assert times[0] == DEMO_AS_OF
-    assert points[12]["value"] is None  # 缺测 → null 断线
-    assert max(p["value"] for p in points if p["value"] is not None) == 9.9
-    assert body["thresholds"] == [{"value": 6.0, "label": "链路余量", "severity": "critical"}]
-    assert body["annotations"][0]["label"] == "峰值"
+    assert times == sorted(times)
+    warnings = client.get("/api/v1/platform/logs", params={"level": "WARNING", "limit": 10}).json()
+    assert all(e["level"] in {"WARNING", "ERROR", "CRITICAL"} for e in warnings["items"])
+    assert_problem(client.get("/api/v1/platform/logs", params={"level": "NOPE"}), 422, "VALIDATION_ERROR")
 
-    other = client.get("/api/v1/weather/demo-series", params={"station_id": "ST-SY", "hours": 24})
-    assert other.status_code == 200
-    assert len(other.json()["series"][0]["points"]) == 24
-    assert "三亚站" in other.json()["subtitle"]
-
-    assert_problem(client.get("/api/v1/weather/demo-series", params={"station_id": "ST-NOPE"}), 404, "NOT_FOUND")
-    assert_problem(client.get("/api/v1/weather/demo-series", params={"hours": 0}), 422, "VALIDATION_ERROR")
-    assert_problem(client.get("/api/v1/weather/demo-series", params={"hours": 73}), 422, "VALIDATION_ERROR")
-
-
-def test_weather_station_status_endpoint(client):
-    resp = client.get("/api/v1/weather/station-status")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["map_id"] == "weather.station_status"
-    assert len(body["markers"]) == 5
-    gz = next(m for m in body["markers"] if m["id"] == "ST-GZ")
-    assert gz["lat_deg"] == 23.392 and gz["lon_deg"] == 113.299
-    assert gz["label"] == "广州站"
-    assert gz["severity"] == "warning"
-    assert len(body["legend"]) == 3
+    eps = client.get("/api/v1/platform/endpoints")
+    assert eps.status_code == 200
+    body = eps.json()
+    assert body["total"] == len(body["items"]) and body["total"] >= 8
+    paths = {(e["method"], e["path"]) for e in body["items"]}
+    assert ("GET", "/api/v1/weather/overview") in paths
+    assert ("GET", "/api/v1/platform/logs") in paths
+    assert all(e["method"] in {"GET", "POST", "PUT", "PATCH", "DELETE"} for e in body["items"])
 
 
 def test_assistant_endpoints_rules_only(client):
@@ -311,7 +351,13 @@ def test_error_format_request_id_and_unhandled_exception(demo_config, tmp_path):
 
 
 def test_non_demo_mode_degrades_gracefully(tmp_path):
-    cfg = make_config(tmp_path, demo_mode=False, demo_as_of_utc=None)
+    # 指向不可达的 ENV Gateway 端口：真实模式上游失败应给出 502 且平台概览降级
+    cfg = make_config(
+        tmp_path,
+        demo_mode=False,
+        demo_as_of_utc=None,
+        space_weather_service_url="http://127.0.0.1:1",
+    )
     app = create_app(cfg, dist_dir=tmp_path / "no_dist")
     client = TestClient(app)
 
@@ -319,11 +365,11 @@ def test_non_demo_mode_degrades_gracefully(tmp_path):
     assert config["demo_mode"] is False
     assert config["demo_as_of_utc"] is None
 
-    resp = client.get("/api/v1/weather/demo-series")
+    resp = client.get("/api/v1/weather/overview")
     body = assert_problem(resp, 502, "UPSTREAM_ERROR")
     assert body["retryable"] is True
-    assert "SATOPS_DEMO_MODE" in body["detail"]
-    assert_problem(client.get("/api/v1/weather/station-status"), 502, "UPSTREAM_ERROR")
+    assert "ENV Gateway" in body["detail"] or "气象数据" in body["detail"]
+    assert_problem(client.get("/api/v1/weather/series"), 502, "UPSTREAM_ERROR")
 
     overview = client.get("/api/v1/platform/overview").json()
     assert overview["modules"][0]["status"] == "unavailable"

@@ -341,7 +341,7 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
 
     end = start + timedelta(hours=horizon_h)
     result = {
-        "generated_at": iso_z(now_utc()),
+        "generated_at": iso_z(now),
         "window": {"start_utc": iso_z(start), "end_utc": iso_z(end),
                    "horizon_days": horizon_days, "step_seconds": step,
                    "threshold_km": threshold, "watch_radius_km": watch_r,

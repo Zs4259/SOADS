@@ -1,115 +1,250 @@
-import { useMemo } from "react";
-import { Select } from "antd";
+import { useMemo, useState } from "react";
+import { Segmented, Select } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import {
   AlertList,
+  DataTable,
   InfoBanner,
   KpiRow,
   PageHeader,
   QueryState,
   SectionCard,
-  TimeRangePicker,
+  SeverityBadge,
+  UtcTime,
 } from "@/platform/ui";
-import { MapPanel, TimeSeriesChart } from "@/platform/charts";
+import { TimeSeriesChart } from "@/platform/charts";
 import { usePatchContext, usePlatformContext } from "@/platform/context";
-import { useAlerts, useCatalog, useOverview } from "@/platform/api/hooks";
-import { useDemoSeries, useStationStatus } from "../api";
+import { useAlerts } from "@/platform/api/hooks";
+import { useRadarFrames, useWeatherOverview, useWeatherSeries, type WeatherMetric } from "../api";
+import type { StationWeather } from "../api";
+import { RadarMap } from "../components/RadarMap";
 
-const PRESETS = [
-  { label: "24h", hours: 24 },
-  { label: "48h", hours: 48 },
-  { label: "72h", hours: 72 },
+const METRIC_OPTIONS: { label: string; value: WeatherMetric }[] = [
+  { label: "降雨率 mm/h", value: "rain_rate" },
+  { label: "阵风 m/s", value: "wind_gust" },
+  { label: "Ka 雨衰 dB", value: "rain_fade" },
 ];
+
+function num(value: number | null | undefined, digits: number): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return value.toFixed(digits);
+}
 
 export default function WeatherOverview() {
   const ctx = usePlatformContext();
   const patch = usePatchContext();
-  const catalog = useCatalog();
-  const overview = useOverview();
-  const statusQuery = useStationStatus();
-  const seriesQuery = useDemoSeries(ctx.stationId);
+  const overviewQuery = useWeatherOverview();
+  const framesQuery = useRadarFrames();
   const alertsQuery = useAlerts({ module_id: "weather" });
+  const [metric, setMetric] = useState<WeatherMetric>("rain_rate");
 
-  const weatherModule = overview.data?.modules.find((m) => m.module_id === "weather");
-  const summary = weatherModule?.summary;
+  const stations = overviewQuery.data?.stations ?? [];
+  const selected =
+    stations.find((s) => s.station_id === ctx.stationId) ?? stations[0] ?? undefined;
+  const selectedId = selected?.station_id;
+  const seriesQuery = useWeatherSeries(selectedId, metric);
 
   const stationOptions = useMemo(
     () =>
-      (catalog.data?.stations ?? []).map((s) => ({
-        value: s.id,
-        label: `${s.name}（${s.id}）`,
+      stations.map((s) => ({
+        value: s.station_id,
+        label: `${s.name}（${s.station_id}）`,
       })),
-    [catalog.data],
+    [stations],
   );
+
+  const columns: ColumnsType<StationWeather> = [
+    {
+      title: "站点",
+      key: "station",
+      render: (_, s) => (
+        <span>
+          <strong>{s.name}</strong>{" "}
+          <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{s.station_id}</span>
+        </span>
+      ),
+    },
+    {
+      title: "天线",
+      key: "antennas",
+      render: (_, s) => `${s.antennas?.ka ?? 0} Ka / ${s.antennas?.s ?? 0} S`,
+    },
+    {
+      title: "实况降雨 mm/h",
+      dataIndex: "precip_rate_mm_h",
+      key: "precip_rate_mm_h",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
+      title: "实况阵风 m/s",
+      dataIndex: "wind_gust_ms",
+      key: "wind_gust_ms",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
+      title: "24h 最大降雨 mm/h",
+      dataIndex: "forecast_max_rain_mm_h",
+      key: "forecast_max_rain_mm_h",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
+      title: "24h 最大阵风 m/s",
+      dataIndex: "forecast_max_gust_ms",
+      key: "forecast_max_gust_ms",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
+      title: "风险级别",
+      key: "severity",
+      width: 96,
+      render: (_, s) => <SeverityBadge severity={s.severity} />,
+    },
+    {
+      title: "实况来源",
+      key: "source",
+      render: (_, s) => s.source_name ?? "—",
+    },
+  ];
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <PageHeader
         title="气象态势监测"
-        subtitle="示例模块 · 多站雨衰/阵风态势（示例数据，非真实预报）"
-        asOfUtc={overview.data?.as_of_utc}
+        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（真实数据：ENV Gateway）"
+        asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
-          <>
-            <Select
-              allowClear
-              placeholder="选择站点"
-              style={{ minWidth: 190 }}
-              options={stationOptions}
-              value={ctx.stationId}
-              onChange={(value) => patch({ station_id: value ?? null })}
-              aria-label="选择站点"
-            />
-            <TimeRangePicker presets={PRESETS} />
-          </>
+          <Select
+            allowClear
+            placeholder="选择站点"
+            style={{ minWidth: 190 }}
+            options={stationOptions}
+            value={ctx.stationId}
+            onChange={(value) => patch({ station_id: value ?? null })}
+            aria-label="选择站点"
+          />
         }
       />
-      <InfoBanner type="info">
-        示例模块仅演示底座契约链路：数据为确定性示例数据，非真实观测或预报。
-      </InfoBanner>
-      {weatherModule?.status === "unavailable" ? (
-        <InfoBanner type="warning" message={weatherModule.error ?? "模块摘要暂不可用"} />
+      {overviewQuery.data?.demo_mode ? (
+        <InfoBanner type="info">
+          示例数据：演示模式（SATOPS_DEMO_MODE=1），非真实观测或预报；雷达与在线底图不加载。
+        </InfoBanner>
       ) : null}
-      {summary ? <KpiRow items={summary.kpis ?? []} /> : null}
-      <div
-        style={{
-          display: "grid",
-          gap: 16,
-          gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
-        }}
-      >
-        <SectionCard title="站点与天线状态">
-          <QueryState
-            query={statusQuery}
-            isEmpty={(d) => (d.markers ?? []).length === 0}
-            emptyText="暂无站点状态数据"
-          >
-            {(spec) => (
-              <MapPanel
-                spec={spec}
-                height={360}
-                onMarkerClick={(marker) => patch({ station_id: marker.id })}
+      {overviewQuery.data?.stale ? (
+        <InfoBanner type="warning">
+          当前显示的是上次抓取结果（已陈旧）；ENV Gateway 暂不可用时保留历史结果。
+        </InfoBanner>
+      ) : null}
+      {overviewQuery.data?.degraded ? (
+        <InfoBanner type="warning" message={overviewQuery.data?.notes ?? "部分气象数据缺失（空值显示为 —）"} />
+      ) : null}
+      {overviewQuery.data && !overviewQuery.data.demo_mode && !overviewQuery.data.degraded && overviewQuery.data.notes ? (
+        <InfoBanner type="warning" message={overviewQuery.data.notes} />
+      ) : null}
+      <QueryState query={overviewQuery} isEmpty={(d) => (d.stations ?? []).length === 0} emptyText="暂无站点气象数据">
+        {(data) => (
+          <>
+            <KpiRow items={data.kpis ?? []} />
+            <div
+              style={{
+                display: "grid",
+                gap: 16,
+                gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))",
+              }}
+            >
+              <SectionCard
+                title="站点与雷达地图"
+                extra={
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    {framesQuery.data?.available
+                      ? "RainViewer 雷达 · Esri 底图（经后端代理）"
+                      : framesQuery.data?.note ?? "雷达加载中…"}
+                  </span>
+                }
+              >
+                <RadarMap
+                  markers={data.map.markers ?? []}
+                  frames={framesQuery.data}
+                  selectedId={selectedId}
+                  onSelect={(id) => patch({ station_id: id })}
+                  height={380}
+                />
+                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
+                  点击圆点或拖动地图查看；雷达帧为实况回波（RainViewer），仅作态势参考，不是 mm/h 真值。
+                </div>
+              </SectionCard>
+              <SectionCard title="当前告警" extra={<span style={{ fontSize: 12, color: "var(--text-muted)" }}>按级别排序</span>}>
+                <QueryState
+                  query={alertsQuery}
+                  isEmpty={(d) => d.items.length === 0}
+                  emptyText="当前无气象告警"
+                >
+                  {(alerts) => <AlertList alerts={alerts.items} />}
+                </QueryState>
+              </SectionCard>
+            </div>
+            <SectionCard
+              title="站点实况与 24h 预报峰值"
+              extra={
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  点击行选中站点 · 实况 {data.sources?.[0]?.name ?? "—"}
+                </span>
+              }
+            >
+              <DataTable<StationWeather>
+                rowKey="station_id"
+                columns={columns}
+                dataSource={data.stations ?? []}
+                emptyText="暂无站点气象数据"
+                onRow={(record) => ({
+                  onClick: () => patch({ station_id: record.station_id }),
+                  style: {
+                    cursor: "pointer",
+                    background:
+                      record.station_id === selectedId ? "var(--bg-elevated)" : undefined,
+                  },
+                })}
               />
-            )}
-          </QueryState>
-        </SectionCard>
-        <SectionCard title="当前告警" extra={<span>按级别排序</span>}>
-          <QueryState
-            query={alertsQuery}
-            isEmpty={(d) => d.items.length === 0}
-            emptyText="当前无气象告警"
-          >
-            {(data) => <AlertList alerts={data.items} />}
-          </QueryState>
-        </SectionCard>
-      </div>
-      <SectionCard title="趋势">
-        <QueryState
-          query={seriesQuery}
-          isEmpty={(d) => (d.series ?? []).every((s) => (s.points ?? []).length === 0)}
-          emptyText="暂无趋势数据"
-        >
-          {(spec) => <TimeSeriesChart spec={spec} />}
-        </QueryState>
-      </SectionCard>
+            </SectionCard>
+            <SectionCard
+              title="趋势"
+              extra={
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    {selected ? `${selected.name}（${selected.station_id}）` : "—"}
+                    {selected?.forecast_max_gust_at_utc ? (
+                      <>
+                        {" · 阵风峰值 "}
+                        <UtcTime value={selected.forecast_max_gust_at_utc} />
+                      </>
+                    ) : null}
+                  </span>
+                  <Segmented
+                    options={METRIC_OPTIONS}
+                    value={metric}
+                    onChange={(v) => setMetric(v as WeatherMetric)}
+                  />
+                </div>
+              }
+            >
+              <QueryState
+                query={seriesQuery}
+                isEmpty={(d) => (d.series ?? []).every((s) => (s.points ?? []).length === 0)}
+                emptyText="暂无趋势数据"
+              >
+                {(spec) => <TimeSeriesChart spec={spec} />}
+              </QueryState>
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
+                降雨率/阵风为 ENV Gateway 24h 逐小时预报（Open-Meteo）；Ka 雨衰为 ENV Gateway 短临雨衰预报（ITU-R
+                P.838/P.618，30 GHz，最长 6h）；阈值线来自 config/modules/weather.yaml。
+              </div>
+            </SectionCard>
+          </>
+        )}
+      </QueryState>
     </div>
   );
 }
