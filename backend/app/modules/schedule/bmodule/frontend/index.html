@@ -1,0 +1,1537 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="SatOps 多星多站调度中心，管理站点天线与任务，查看三维态势、过境窗口和调度计划。"
+    />
+    <title>综合态势 · 模块B</title>
+    <link rel="icon" href="/api/v1/schedule/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/styles.css" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/workbench.css" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/api/v1/schedule/static/vendor/three.module.js"
+        }
+      }
+    </script>
+    <script src="/api/v1/schedule/static/bridge.js"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true" focusable="false">
+      <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.6"/><path d="M4.6 11.5C.8 15.3.3 18.7 3 19.3c3.2.7 9.6-2.7 14.1-6.5s6.3-7.9 3.4-8.3"/><circle cx="19.4" cy="4.8" r="1.6" fill="currentColor"/></symbol>
+      <symbol id="i-dish" viewBox="0 0 24 24"><path d="M5 4a10.6 10.6 0 0 0 15 15L5 4ZM8 16l-3 5h11l-2.5-4m-.9-5.5 4-4M15 3a6 6 0 0 1 6 6"/><circle cx="17" cy="7" r="1"/></symbol>
+      <symbol id="i-task" viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="var(--bg-icon,none)"/><path d="M8 11h.2m3.8 0h4m-8 5h.2m3.8 0h4"/></symbol>
+      <symbol id="i-pass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.35-6.35M3 12h2m7 7v2m7-9h2M6.5 12a5.5 5.5 0 0 0 11 0"/><circle cx="8" cy="8" r=".75" fill="currentColor"/></symbol>
+      <symbol id="i-schedule" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M7 12h5m-1 4h6"/></symbol>
+      <symbol id="i-replan" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15.5-5L21 9m0-6v6h-6M21 13a9 9 0 0 1-15.5 5L3 15m0 6v-6h6"/><path d="M12 8v4l2 1.5"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15.5-5L21 9m0-6v6h-6M21 13a9 9 0 0 1-15.5 5L3 15m0 6v-6h6"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+      <symbol id="i-timeline" viewBox="0 0 24 24"><path d="M3 4v16h18M7 7h7m-4 5h9M7 16h5"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h.5M9 6h11M4 12h.5M9 12h11M4 18h.5M9 18h11"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 17H6a4 4 0 0 1-1-7.9 7 7 0 0 1 13.5 1.4A3.5 3.5 0 0 1 18 17h-1m-7-2-2 5m6-5-2 5"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-12h-8l1-8Z"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h8"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-3v.1"/></symbol>
+      <symbol id="i-sat" viewBox="0 0 24 24"><path d="m13 4 7 7-4 4-7-7zm-2 2L8 3 3 8l3 3 5-5Zm7 7 3 3-5 5-3-3 5-5ZM8.5 15.5l3-3M3 14a7 7 0 0 0 7 7m-3-7a3 3 0 0 0 3 3"/></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    </svg>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#/situation" aria-label="SatOps 综合态势">
+          <img src="/api/v1/schedule/static/favicon.svg" width="38" height="38" alt="" />
+          <div class="brand-text">
+            <strong>SatOps</strong>
+            <span>卫星资源调度中心</span>
+          </div>
+        </a>
+        <nav class="nav" aria-label="模块 B 导航">
+          <div class="nav-section-label">态势与配置</div>
+          <a class="nav-item" id="nav-situation" href="#/situation" aria-controls="view-situation" aria-label="综合态势" title="综合态势">
+            <svg class="ico" aria-hidden="true"><use href="#i-orbit"/></svg><span>综合态势</span>
+          </a>
+          <a class="nav-item" id="nav-resources" href="#/resources" aria-controls="view-resources" aria-label="站点与天线" title="站点与天线">
+            <svg class="ico" aria-hidden="true"><use href="#i-dish"/></svg><span>站点与天线</span>
+          </a>
+                <a class="nav-item" id="nav-task-plan" href="#/task-plan" aria-controls="view-tasks" aria-label="卫星与建链" title="卫星与建链">
+                  <svg class="ico" aria-hidden="true"><use href="#i-task"/></svg><span>卫星与建链</span>
+          </a>
+          <div class="nav-section-label">调度作业</div>
+          <a class="nav-item" id="nav-windows" href="#/windows" aria-controls="view-windows" aria-label="过境窗口" title="过境窗口">
+            <svg class="ico" aria-hidden="true"><use href="#i-pass"/></svg><span>过境窗口</span>
+          </a>
+          <a class="nav-item" id="nav-schedule" href="#/schedule" aria-controls="view-schedule" aria-label="智能调度" title="智能调度">
+            <svg class="ico" aria-hidden="true"><use href="#i-schedule"/></svg><span>智能调度</span>
+          </a>
+          <a class="nav-item" id="nav-replan" href="#/replan" aria-controls="view-replan" aria-label="动态重排" title="动态重排">
+            <svg class="ico" aria-hidden="true"><use href="#i-replan"/></svg><span>动态重排</span>
+          </a>
+        </nav>
+        <div class="sidebar-footer">
+          <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg>
+          <div><strong>模块 B</strong><span>多星多站资源调度</span></div>
+        </div>
+      </aside>
+      <div class="main-area">
+        <header class="topbar">
+          <div class="topbar-title">
+            <button id="nav-toggle" class="nav-toggle" type="button" aria-label="收起导航" aria-controls="sidebar" aria-expanded="true"><svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg></button>
+            <span id="topbar-eyebrow">调度中心</span>
+            <svg class="ico" aria-hidden="true"><use href="#i-right"/></svg>
+            <h1 id="topbar-page-title">综合态势</h1>
+          </div>
+          <div class="topbar-actions">
+            <span id="sync-status" class="sync-status" role="status">
+              <span class="status-dot"></span>
+              <span class="sync-text">正在加载</span>
+            </span>
+            <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" aria-label="刷新" title="刷新当前页面">
+              <svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新</span>
+            </button>
+            <div class="utc-clock" title="北京时间（UTC+8）">
+              <svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>
+              <span>北京时间</span>
+              <strong id="utc-clock">--:--:--</strong>
+            </div>
+          </div>
+        </header>
+
+        <main class="page-content">
+          <div id="view-situation" class="page-view situation-view">
+            <section class="situation-shell" aria-label="三维综合调度态势">
+              <header class="situation-head">
+                <div class="situation-heading">
+                  <h2 id="situation-heading-title">三维综合态势</h2>
+                  <p id="situation-heading-subtitle">星座轨迹、地面站与星地可见链路</p>
+                </div>
+                <div class="situation-controls">
+                  <div id="situation-view-switch" class="situation-view-switch" role="group" aria-label="态势视图">
+                    <button type="button" class="sit-btn active" data-situation-view="3d" aria-pressed="true">三维</button>
+                    <button type="button" class="sit-btn sit-btn-ghost" data-situation-view="2d" aria-pressed="false">2D 平铺</button>
+                  </div>
+                  <label class="sim-date-label">
+                    情景日期
+                    <input id="situation-date" type="date" />
+                  </label>
+                  <button id="situation-load" class="sit-btn" type="button">加载</button>
+                  <button id="situation-today" class="sit-btn sit-btn-ghost" type="button">今天</button>
+                  <button id="situation-fullscreen" class="sit-btn sit-btn-ghost" type="button">全屏</button>
+                </div>
+              </header>
+
+              <div id="situation-kpis" class="situation-kpis" aria-label="态势汇总"></div>
+
+              <div class="situation-stage">
+                <div class="globe-panel">
+                  <div id="globe-container" class="globe-container"></div>
+                  <div id="situation-flatmap" class="flatmap-container">
+                    <canvas id="situation-flatmap-canvas" aria-label="二维平铺星下点轨迹"></canvas>
+                  </div>
+                  <div class="globe-toolbar" aria-label="三维图层">
+                    <button id="toggle-orbits" class="sit-btn sit-btn-ghost active" type="button" aria-pressed="true">轨道</button>
+                    <button id="toggle-stations" class="sit-btn sit-btn-ghost active" type="button" aria-pressed="true">站点</button>
+                    <button id="toggle-links" class="sit-btn sit-btn-ghost active" type="button" aria-pressed="true">链路</button>
+                  </div>
+                  <div class="globe-overlay globe-overlay-left">
+                    <div class="overlay-title">
+                      <span>星座运行状态</span>
+                      <small id="situation-sat-count">—</small>
+                    </div>
+                    <div id="situation-sat-list" class="overlay-list"></div>
+                  </div>
+                  <div class="globe-overlay globe-overlay-right">
+                    <div class="overlay-title">
+                      <span>地面站状态</span>
+                      <small>当前可见</small>
+                    </div>
+                    <div id="situation-station-list" class="overlay-list"></div>
+                    <div class="overlay-divider"></div>
+                    <div class="overlay-legend">
+                      <span><i class="legend-dot legend-sat"></i>卫星</span>
+                      <span><i class="legend-dot legend-station"></i>地面站</span>
+                      <span><i class="legend-line"></i>可见链路（逐天线最低仰角）</span>
+                    </div>
+                  </div>
+                  <div class="globe-hint">拖拽旋转 · 滚轮缩放 · 右键平移</div>
+                  <div id="flatmap-legend" class="flatmap-legend" aria-hidden="true">
+                    <span><i class="flatmap-track"></i>8 星共地面轨迹（24h）</span>
+                    <span><i class="legend-dot legend-sat"></i>卫星当前位置</span>
+                    <span><i class="legend-dot legend-station"></i>地面站</span>
+                    <span><i class="flatmap-link"></i>可见链路</span>
+                    <span class="flatmap-projection">等距圆柱投影 · 仿 STK 2D</span>
+                  </div>
+                  <div id="situation-loading" class="globe-loading">
+                    <span class="loading-spinner"></span>
+                    正在加载轨道场景…
+                  </div>
+                </div>
+
+                <section class="situation-timeline" aria-label="仿真时间轴">
+                  <div class="timeline-head">
+                    <div class="transport">
+                      <button id="situation-now" class="sit-btn sit-btn-ghost" type="button">回到当前</button>
+                      <button id="situation-play" class="play-btn" type="button" aria-label="播放">▶</button>
+                      <div class="speed-group" id="situation-speed">
+                        <button type="button" data-speed="1">1×</button>
+                        <button type="button" data-speed="10">10×</button>
+                        <button type="button" data-speed="60" class="active">60×</button>
+                        <button type="button" data-speed="300">300×</button>
+                        <button type="button" data-speed="1800">1800×</button>
+                      </div>
+                    </div>
+                    <div class="sim-clock">
+                      <span>仿真时间</span>
+                      <strong id="situation-sim-time">--:--:--</strong>
+                      <em>北京时间</em>
+                    </div>
+                    <div id="situation-window-label" class="window-label">--</div>
+                  </div>
+                  <input id="situation-slider" aria-label="仿真时间" class="situation-slider" type="range" min="0" max="1440" step="1" value="0" />
+                  <div id="situation-ticks" class="situation-ticks"></div>
+                </section>
+              </div>
+
+              <footer class="situation-foot">
+                <span><i class="legend-dot legend-sat"></i><span id="orbit-source-label">卫星轨道：后端 Orekit 传播，按真实地心距显示</span></span>
+                <span><i class="legend-line"></i>链路按各天线/频段最低仰角判定，仅表示几何可见候选</span>
+                <span id="situation-projection-label">惯性视角 · 地球按 GMST 自转</span>
+              </footer>
+            </section>
+          </div>
+
+          <div id="view-resources" class="page-view hidden">
+          <section class="page-heading">
+            <div>
+              <h2>站点与天线</h2>
+              <p class="lede">管理站址、天线频段、跟踪限位、风保护门限与不可用区间。</p>
+            </div>
+            <div class="heading-actions">
+              <button id="manage-maintenance-btn" class="btn btn-ghost" type="button">
+                维护管理
+              </button>
+              <button id="add-station-btn" class="btn btn-primary" type="button">
+                <span class="btn-plus">+</span>
+                新增站点
+              </button>
+            </div>
+          </section>
+
+          <section class="capability-note" aria-label="复合天线能力说明">
+            <div class="capability-mark">i</div>
+            <div>
+              <strong>Ka + S 复合天线</strong>
+              可对同一颗卫星同时接收 1 路 Ka 和 1 路 S。两种频段能力分别统计，调度时只占 1 面天线。
+            </div>
+            <div class="capability-pills" aria-hidden="true">
+              <span class="band-pill band-ka">Ka</span>
+              <span class="band-plus">+</span>
+              <span class="band-pill band-s">S</span>
+            </div>
+          </section>
+
+          <section id="summary-grid" class="summary-grid" aria-label="资源汇总"></section>
+
+          <section class="workspace">
+            <aside class="panel station-panel" aria-label="站点列表">
+              <div class="panel-heading">
+                <div>
+                  <span class="eyebrow">站点</span>
+                  <h3>站网列表</h3>
+                </div>
+                <button
+                  id="add-station-mini"
+                  class="icon-btn"
+                  type="button"
+                  title="新增站点"
+                  aria-label="新增站点"
+                >
+                  +
+                </button>
+              </div>
+              <div id="station-list" class="station-list" role="list"></div>
+            </aside>
+
+            <section id="detail-panel" class="panel detail-panel" aria-live="polite">
+              <div class="empty-state">正在加载资源数据…</div>
+            </section>
+          </section>
+
+          <footer class="page-footer">
+            <span>北京时间（UTC+8）</span>
+            <span id="last-updated" class="muted">—</span>
+          </footer>
+          </div>
+
+          <div id="view-tasks" class="page-view hidden">
+            <section class="page-heading">
+              <div>
+                <h2>卫星与建链</h2>
+                <p class="lede">维护卫星 TLE，设置每颗卫星每日最低有效建链时长；调度不再依赖人工任务。</p>
+              </div>
+            </section>
+
+
+            <section id="planning-summary-grid" class="summary-grid" aria-label="卫星建链汇总"></section>
+
+            <section class="workspace">
+              <aside class="panel station-panel satellite-panel" aria-label="卫星列表">
+                <div class="panel-heading">
+                  <div>
+                    <span class="eyebrow">卫星与建链</span>
+                    <h3>卫星列表</h3>
+                  </div>
+                  <span class="badge badge-muted" id="satellite-total">—</span>
+                </div>
+                <div id="satellite-list" class="station-list satellite-list"></div>
+              </aside>
+
+              <section class="panel detail-panel task-panel" aria-live="polite">
+                <div id="task-panel-content">
+                  <div class="empty-state">正在加载卫星与建链配置…</div>
+                </div>
+              </section>
+            </section>
+
+            <footer class="page-footer">
+              <span>北京时间（UTC+8）</span>
+              <span id="planning-last-updated" class="muted">—</span>
+            </footer>
+          </div>
+          <div id="view-windows" class="page-view workbench hidden">
+            <section class="page-heading">
+              <div>
+                <h2>过境窗口</h2>
+                <p class="lede">按天线与频段查看几何可见时段。窗口未扣除维护、天气影响和任务占用。</p>
+              </div>
+            </section>
+            <form class="panel filters" id="window-filters">
+              <label class="control">起始日期<input type="date" id="window-date" required min="1900-01-01" max="9998-12-31" /></label>
+              <label class="control">时长<select id="window-hours">
+                <option value="24">24 小时</option><option value="48">48 小时</option><option value="72">72 小时</option>
+              </select></label>
+              <label class="control">卫星<select id="window-satellite"><option value="">全部卫星</option></select></label>
+              <label class="control">地面站<select id="window-station"><option value="">全部站点</option></select></label>
+              <label class="control">频段<select id="window-band">
+                <option value="">全部频段</option><option>Ka</option><option>S</option>
+              </select></label>
+              <button class="btn btn-primary" id="load-windows" type="submit"><svg class="ico" aria-hidden="true"><use href="#i-pass"/></svg>计算窗口</button>
+            </form>
+            <section class="panel board">
+              <header class="board-head">
+                <h3><svg class="ico" aria-hidden="true"><use href="#i-timeline"/></svg>可见时间轴</h3>
+                <div id="window-view" class="segmented" role="group" aria-label="时间轴分组">
+                  <button type="button" data-value="satellite" aria-pressed="true">卫星视图</button>
+                  <button type="button" data-value="station" aria-pressed="false">站点视图</button>
+                  <button type="button" data-value="antenna" aria-pressed="false">天线视图</button>
+                </div>
+              </header>
+              <div class="board-meta">
+                <span class="legend"><i class="ka-key"></i>Ka 频段<i class="s-key"></i>S 频段</span>
+                <span id="window-time"></span>
+              </div>
+              <div id="window-chart" class="tracks" tabindex="0" aria-label="几何可见时间轴"></div>
+              <footer class="board-foot">
+                <span><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg>同组同频段的重叠窗口合并显示，点击色条可筛选下方明细。</span>
+                <span id="window-source"></span>
+              </footer>
+            </section>
+            <section class="panel board">
+              <header class="board-head">
+                <h3><svg class="ico" aria-hidden="true"><use href="#i-list"/></svg>窗口明细 <span id="window-count" class="count" aria-live="polite"></span></h3>
+                <span id="window-selection" class="count" hidden></span>
+                <button type="button" class="btn btn-ghost btn-sm" id="window-clear" hidden>清除区间筛选 <svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+              </header>
+              <div class="sheet" id="window-sheet"></div>
+              <footer class="pager" id="window-pager" hidden>
+                <button type="button" class="icon-btn" id="window-prev" aria-label="上一页"><svg class="ico" aria-hidden="true"><use href="#i-left"/></svg></button>
+                <span id="window-page"></span>
+                <button type="button" class="icon-btn" id="window-next" aria-label="下一页"><svg class="ico" aria-hidden="true"><use href="#i-right"/></svg></button>
+              </footer>
+            </section>
+          </div>
+
+          <div id="view-schedule" class="page-view workbench hidden">
+            <section class="page-heading">
+              <div>
+                <h2>智能调度</h2>
+                <p class="lede">按卫星每日最低建链需求，联合物理天线、地面站与链路质量进行持续覆盖优化。</p>
+              </div>
+              <div class="heading-actions">
+                <button class="btn btn-ghost" id="history-btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>历史计划</button>
+                <button class="btn btn-ghost" disabled title="暂无可导出的计划"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>导出</button>
+              </div>
+            </section>
+            <div id="schedule-history-banner" class="history-readonly-banner" hidden>
+              <strong>历史计划 · 只读</strong>
+              <span id="schedule-history-label"></span>
+              <button class="text-btn" id="schedule-history-exit" type="button">返回当前计划</button>
+            </div>
+            <section class="panel filters" aria-label="调度设置">
+              <div class="control mode-control">气象约束
+                <label class="switch-row" for="schedule-weather">
+                  <input id="schedule-weather" type="checkbox" />
+                  <span class="switch"></span>
+                  <span>叠加气象约束</span>
+                </label>
+              </div>
+              <label class="control">优化方法<select id="schedule-method">
+                <option value="lexicographic">词典序优化</option>
+                <option value="weighted_sum" selected>加权求和</option>
+                <option value="epsilon">ε 约束</option>
+                <option value="pareto_scan">帕累托扫描</option>
+                <option value="nsga2">NSGA-II</option>
+                <option value="nsga3">NSGA-III</option>
+              </select></label>
+              <label class="control">起始日期<input type="date" id="schedule-date" required min="1900-01-01" max="9998-12-31" /></label>
+              <label class="control">时长<select id="schedule-hours">
+                <option value="24">24 小时</option><option value="48">48 小时</option><option value="72">72 小时</option>
+              </select></label>
+              <button class="btn btn-primary" id="generate-schedule" type="button"><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg>生成计划</button>
+              <div class="filter-note" id="mode-description" aria-live="polite"></div>
+              <div id="weather-panel" hidden>
+                <div class="wx-meta" role="status"><strong id="weather-coverage"></strong><span id="weather-status"></span></div>
+                <button class="btn btn-ghost" id="weather-view" type="button" disabled>逐站预报</button>
+                <button class="btn btn-ghost" id="weather-update" type="button">更新预报</button>
+              </div>
+              <div class="method-params" id="schedule-method-params" hidden>
+                <div class="method-param-group" id="weighted-params" hidden>
+                  <span class="method-params-title">目标权重（按比例归一化）</span>
+                  <label class="param-field">高优先级<input type="number" id="weight-priority" min="0" max="100" step="1" value="35" />%</label>
+                  <label class="param-field">总任务<input type="number" id="weight-completion" min="0" max="100" step="1" value="25" />%</label>
+                  <label class="param-field">有效数据<input type="number" id="weight-data" min="0" max="100" step="1" value="20" />%</label>
+                  <label class="param-field">少用站点<input type="number" id="weight-station" min="0" max="100" step="1" value="20" />%</label>
+                  <label class="param-field">换站惩罚<input type="number" id="weight-switch" min="0" max="100" step="1" value="50" />%</label>
+                </div>
+                <div class="method-param-group" id="coverage-weight-params" hidden>
+                  <span class="method-params-title">覆盖模型目标权重</span>
+                  <label class="param-field">需求保障<input type="number" id="coverage-weight-demand" min="0" max="100" step="1" value="30" /></label>
+                  <label class="param-field">建链时长<input type="number" id="coverage-weight-coverage" min="0" max="100" step="1" value="25" /></label>
+                  <label class="param-field">资源均衡<input type="number" id="coverage-weight-fairness" min="0" max="100" step="1" value="10" /></label>
+                  <label class="param-field">链路质量<input type="number" id="coverage-weight-quality" min="0" max="100" step="1" value="10" /></label>
+                  <label class="param-field">连续建链<input type="number" id="coverage-weight-stability" min="0" max="100" step="1" value="15" /></label>
+                  <label class="param-field">数传量<input type="number" id="coverage-weight-data" min="0" max="100" step="1" value="10" /></label>
+                </div>
+                <div class="method-param-group" id="epsilon-params" hidden>
+                  <span class="method-params-title">数据量约束</span>
+                  <label class="param-field">允许损失<input type="number" id="schedule-epsilon" min="0" max="50" step="1" value="5" />%</label>
+                  <span class="method-param-hint" id="epsilon-hint"></span>
+                </div>
+                <div class="method-param-group" id="multi-params" hidden>
+                  <span class="method-params-title" id="multi-title">多目标方案</span>
+                  <span class="method-param-hint" id="multi-hint"></span>
+                  <label class="param-field" id="frontier-field" hidden>前沿方案<select id="schedule-frontier"></select></label>
+                </div>
+              </div>
+              <details class="advanced-params" id="schedule-advanced">
+                <summary>高级调度参数</summary>
+                <div class="method-params">
+                  <label class="param-field">建链时长容差<input type="number" id="coverage-epsilon" min="0" max="10" step="1" value="2" />%</label>
+                  <label class="param-field">最短单次建链<input type="number" id="min-link-duration" min="1" max="60" step="1" value="5" />分钟</label>
+                  <label class="param-field">24h基准阶段时限<input type="number" id="max-solver-seconds" min="1" max="120" step="1" value="60" />秒</label>
+                  <label class="param-field" title="同一天内，S 或任一路 Ka 换站都计入，临时断链不会清零。首次接入不计">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="20" step="1" value="4" />次（空=不限）</label>
+                  <label class="param-field" title="每颗星的每根天线、每个频段必须连续保持此时长，释放后也需间隔此时长才能接回。0 表示不限">单天线最短驻留<input type="number" id="min-station-dwell" required min="0" max="60" step="1" value="5" />分钟</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-quality-enabled" checked /> 链路质量优化</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-fairness-enabled" checked /> 资源均衡优化</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-high-elevation" checked /> 高仰角优选</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-continuity-enabled" checked /> 连续建链优化</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-continuous-daily" /> 每日最低需求连续4h（额外可分段）</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-cross-station" checked /> 允许跨站联合接收</label>
+                  <span class="method-param-hint">最短单次建链约束整颗星的 2Ka+1S。单天线最短驻留分别约束每根天线的 Ka、S，断开后须等同样时长才能接回同一颗星的同一频段。</span>
+                </div>
+              </details>
+            </section>
+            <section id="coverage-summary" class="summary-grid" aria-label="建链结果概览" hidden></section>
+            <div id="schedule-error" role="alert" hidden></div>
+            <div id="schedule-anomaly" class="form-error" role="status" hidden></div>
+            <div class="board-layout">
+              <section class="panel board">
+                <header class="board-head">
+                  <h3><svg class="ico" aria-hidden="true"><use href="#i-timeline"/></svg>建链计划甘特图</h3>
+                  <div class="board-tools">
+                    <div class="segmented" id="schedule-view-switch" role="group" aria-label="甘特图视图">
+                      <button type="button" data-value="satellite" aria-pressed="true">卫星视图</button>
+                      <button type="button" data-value="antenna" aria-pressed="false">天线视图</button>
+                    </div>
+                    <select id="schedule-color-mode" class="compact-picker" aria-label="甘特图着色方式">
+                      <option value="station">按地面站</option>
+                      <option value="quality">按链路质量</option>
+                      <option value="elevation">按仰角</option>
+                      <option value="rate">按数传速率</option>
+                    </select>
+                    <select id="schedule-station" class="compact-picker" aria-label="筛选调度站点"><option value="">全部站点</option></select>
+                  </div>
+                </header>
+                <div class="board-meta">
+                  <span class="legend"><i class="outage-key"></i>不可用区间</span>
+                  <span id="schedule-time"></span>
+                </div>
+                <div id="weather-legend" class="board-meta" hidden>
+                  <span class="legend">
+                    <i class="wx-stow"></i>收拢 <i class="wx-restore"></i>恢复
+                    <i class="wx-wind_missing"></i>阵风缺测
+                    <i class="wx-ka_slow"></i>Ka 降速 <i class="wx-ka_out"></i>Ka 不可用
+                    <i class="wx-rain_missing"></i>降雨缺测
+                  </span>
+                  <label>Ka 限制对应卫星 <select id="weather-target" class="compact-picker"></select></label>
+                </div>
+                <div id="schedule-chart" class="tracks" tabindex="0" aria-label="物理天线时间轴"></div>
+              </section>
+              <aside class="panel board">
+                <header class="board-head"><h3><svg class="ico" aria-hidden="true"><use href="#i-dish"/></svg>天线 / 建链详情</h3></header>
+                <div id="schedule-detail" aria-live="polite"></div>
+              </aside>
+            </div>
+            <section class="panel board">
+              <div id="schedule-tabs" class="sheet-tabs" role="group" aria-label="计划明细">
+                  <button type="button" data-value="assigned" aria-pressed="true">卫星建链汇总</button>
+                  <button type="button" data-value="pending" aria-pressed="false">建链时段明细</button>
+                  <button type="button" data-value="errors" aria-pressed="false">未达标卫星</button>
+                  <button type="button" data-value="outages" aria-pressed="false">维护区间</button>
+                  <button type="button" data-value="conflict" aria-pressed="false">冲突提示</button>
+                </div>
+              <div class="sheet" id="schedule-sheet"></div>
+            </section>
+          </div>
+
+          <div id="view-replan" class="page-view workbench hidden">
+            <section class="page-heading">
+              <div>
+                <h2>动态重排</h2>
+                <p class="lede">选择原计划，设置突发事件的影响范围与时间。</p>
+              </div>
+              <div class="heading-actions">
+                <button class="btn btn-ghost" id="choose-parent-btn" type="button">选择原计划</button>
+                <button class="btn btn-primary" id="execute-replan-btn" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-replan"/></svg>执行重排</button>
+              </div>
+            </section>
+            <div id="replan-parent-banner" class="history-readonly-banner" hidden>
+              <strong>重排原计划</strong>
+              <span id="replan-parent-label"></span>
+              <button class="text-btn" id="replan-parent-clear" type="button">更换原计划</button>
+            </div>
+            <section id="simulation-bar" class="simulation-bar panel" hidden>
+              <div class="simulation-head">
+                <div class="simulation-title">
+                  <strong>计划模拟执行</strong>
+                  <span class="simulation-tag">模拟执行进度，非真实遥测</span>
+                </div>
+                <span class="simulation-clock" id="simulation-time">--</span>
+              </div>
+              <div class="simulation-controls">
+                <button class="simulation-play" id="simulation-play" type="button" aria-label="播放模拟">▶</button>
+                <label class="simulation-speed-label">速度
+                  <select id="simulation-speed">
+                    <option value="1">1×</option>
+                    <option value="60">60×</option>
+                    <option value="600">600×</option>
+                    <option value="3600">3600×</option>
+                  </select>
+                </label>
+                <input id="simulation-range" type="range" min="0" max="1" step="60" value="0" aria-label="模拟时间轴" />
+                <span class="simulation-progress" id="simulation-progress"></span>
+                <button class="btn btn-ghost btn-sm" id="simulation-jump-event" type="button">跳到事件时刻</button>
+                <button class="btn btn-ghost btn-sm" id="simulation-reset" type="button">回到开始</button>
+              </div>
+            </section>
+            <div id="replan-error" role="alert" hidden></div>
+            <div id="replan-result" class="history-result" hidden></div>
+            <div class="replan-layout">
+              <section class="panel board">
+                <header class="board-head">
+                  <h3><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg>事件设置</h3>
+                  <button type="button" class="text-btn" id="event-auto-fill-btn">自动识别强天气</button>
+                  <button type="reset" form="event-form" class="text-btn">重置</button>
+                </header>
+                <form id="event-form">
+                  <label class="control">事件类型<select id="event-kind">
+                    <option value="rain">强降雨</option><option value="gust">强阵风</option>
+                    <option value="antenna">天线故障</option><option value="station">站点停用</option>
+                    <option value="demand">提高每日需求</option>
+                    <option value="task">临时任务</option>
+                  </select></label>
+                  <label class="control">影响站点<select id="event-station"><option value="">请选择站点</option></select></label>
+                  <label class="control" hidden>故障天线<select id="event-antenna"></select></label>
+                  <label class="control" hidden>目标卫星<select id="event-satellite"></select></label>
+                  <label class="control"><span id="event-parameter-label">降雨强度（mm/h）</span>
+                    <input type="number" min="0" step="any" id="event-parameter" placeholder="请输入" />
+                  </label>
+                  <label class="control">开始时间（北京时间）<input type="datetime-local" id="event-start" /></label>
+                  <label class="control">结束时间（北京时间）<input type="datetime-local" id="event-end" /></label>
+                  <label class="control">备注<textarea id="event-note" rows="2" placeholder="选填"></textarea></label>
+                </form>
+                <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
+                <p class="wx-note">模拟时间由上方时间轴控制；执行重排时，以当前模拟时间为已执行截止，此前的计划片段冻结，剩余任务进行局部重排。</p>
+                <div class="event-queue-box">
+                  <div class="event-queue-head">
+                    <strong>事件队列</strong>
+                    <span id="event-queue-count">已添加事件 0</span>
+                  </div>
+                  <div id="event-queue-list" class="event-queue-list">
+                    <span class="event-queue-empty">尚未添加事件</span>
+                  </div>
+                  <div class="event-queue-actions">
+                    <button class="btn btn-ghost btn-sm" id="add-event-btn" type="button">＋ 添加事件</button>
+                    <button class="btn btn-ghost btn-sm" id="execute-queue-btn" type="button" disabled>执行队列</button>
+                  </div>
+                </div>
+              </section>
+              <div class="replan-results">
+                <section class="panel board preview">
+                  <header class="board-head">
+                    <h3><svg class="ico" aria-hidden="true"><use href="#i-timeline"/></svg>计划时间轴</h3>
+                    <div id="preview-mode" class="segmented" role="group" aria-label="计划时间轴">
+                  <button type="button" data-value="original" aria-pressed="true">原计划</button>
+                  <button type="button" data-value="updated" aria-pressed="false">重排预览</button>
+                </div>
+                  </header>
+                  <div id="event-preview" class="blank" aria-live="polite"></div>
+                </section>
+                <section class="panel board">
+                  <div id="replan-tabs" class="sheet-tabs" role="group" aria-label="重排明细">
+                  <button type="button" data-value="affected" aria-pressed="true">受影响任务</button>
+                  <button type="button" data-value="changes" aria-pressed="false">调整明细</button>
+                  <button type="button" data-value="conflict" aria-pressed="false">冲突提示</button>
+                  <button type="button" data-value="tasks" aria-pressed="false">任务状态</button>
+                </div>
+                  <div id="replan-sheet" class="sheet"></div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <dialog id="weather-dialog" class="modal modal-wide wx-dialog" aria-labelledby="weather-title">
+      <header class="modal-header">
+        <h3 id="weather-title">逐站预报</h3>
+        <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <div class="wx-row"><select id="weather-site" class="compact-picker" aria-label="预报站点"></select>
+          <span id="weather-site-note"></span>
+        </div>
+        <div class="sheet" id="weather-hours"></div>
+        <p class="wx-note">优先使用 Open-Meteo，缺项由 MET Norway 补充。阵风缺测时整副天线停用，降雨缺测只限制 Ka。常规风速仅供参考。</p>
+      </div>
+    </dialog>
+    <dialog id="link-dialog" class="modal modal-wide wx-dialog" aria-labelledby="link-title">
+      <header class="modal-header">
+        <h3 id="link-title">任务详情</h3>
+        <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+      </header>
+      <div id="link-detail" class="modal-body"></div>
+    </dialog>
+    <dialog id="history-dialog" class="modal modal-wide history-dialog" aria-labelledby="history-title">
+      <div class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">调度计划演变</span>
+            <h3 id="history-title">历史计划</h3>
+            <p class="modal-subtitle">查看、载入或以历史计划为原计划进行动态重排。</p>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body">
+          <div class="history-filters">
+            <label>搜索计划<input id="history-query" type="search" placeholder="名称 / 编号" /></label>
+            <label>日期从<input id="history-date-from" type="date" /></label>
+            <label>到<input id="history-date-to" type="date" /></label>
+            <label>调度模式<select id="history-mode-filter">
+              <option value="">全部</option><option value="geometry">几何调度</option><option value="weather">气象感知</option>
+            </select></label>
+            <label>优化算法<select id="history-optimizer-filter">
+              <option value="">全部</option>
+              <option value="lexicographic">词典序</option>
+              <option value="replan_stable">稳定性词典序</option>
+              <option value="weighted_sum">加权求和</option>
+              <option value="epsilon">ε 约束</option>
+              <option value="pareto_scan">帕累托扫描</option>
+              <option value="nsga2">NSGA-II</option>
+              <option value="nsga3">NSGA-III</option>
+            </select></label>
+            <label>计划类型<select id="history-type-filter">
+              <option value="">全部</option><option value="initial">初始计划</option><option value="replan">动态重排</option>
+            </select></label>
+            <button class="btn btn-ghost btn-sm" id="history-search-btn" type="button">搜索</button>
+            <button class="btn btn-ghost btn-sm" id="history-reset-btn" type="button">清空</button>
+          </div>
+          <div id="history-summary" class="history-summary"></div>
+          <div id="history-list" class="history-list"></div>
+        </div>
+        <footer class="modal-footer history-footer">
+          <span id="history-selected-text">未选择计划</span>
+          <button class="btn btn-ghost" id="history-load-btn" type="button" disabled>载入计划</button>
+          <button class="btn btn-primary" id="history-replan-btn" type="button" disabled>进入重排</button>
+          <button class="btn btn-ghost" type="button" data-close-dialog>关闭</button>
+        </footer>
+      </div>
+    </dialog>
+    <dialog id="window-dialog" class="modal" aria-labelledby="window-dialog-title">
+      <header class="modal-header">
+        <h3 id="window-dialog-title">过境窗口详情</h3>
+        <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body" id="window-detail"></div>
+    </dialog>
+
+    <dialog id="station-dialog" class="modal" aria-labelledby="station-dialog-title">
+      <form id="station-form" class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">站点配置</span>
+            <h3 id="station-dialog-title">新增站点</h3>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">
+            ×
+          </button>
+        </header>
+
+        <div class="modal-body">
+          <div id="station-form-error" class="form-error" hidden></div>
+
+          <section class="form-section">
+            <h4>基本信息</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="station-code">站点编号 <span class="req">*</span></label>
+                <input
+                  id="station-code"
+                  name="code"
+                  type="text"
+                  maxlength="24"
+                  placeholder="例如 KSH"
+                  autocomplete="off"
+                  required
+                />
+                <small>唯一编号，会自动转大写。</small>
+              </div>
+              <div class="field">
+                <label for="station-name">站点名称 <span class="req">*</span></label>
+                <input
+                  id="station-name"
+                  name="name"
+                  type="text"
+                  maxlength="80"
+                  placeholder="例如 喀什"
+                  required
+                />
+              </div>
+              <div class="field field-check">
+                <label class="switch-row" for="station-enabled">
+                  <input id="station-enabled" type="checkbox" />
+                  <span class="switch"></span>
+                  <span>参与调度</span>
+                </label>
+                <small>停用后仍保留配置与历史信息。</small>
+              </div>
+            </div>
+
+            <div class="form-grid three">
+              <div class="field">
+                <label for="station-timezone">时区（仅展示）</label>
+                <input
+                  id="station-timezone"
+                  type="text"
+                  list="timezone-list"
+                  maxlength="64"
+                  placeholder="Asia/Shanghai"
+                />
+                <datalist id="timezone-list">
+                  <option value="Asia/Shanghai"></option>
+                  <option value="UTC"></option>
+                  <option value="Asia/Tokyo"></option>
+                  <option value="Europe/London"></option>
+                  <option value="America/New_York"></option>
+                </datalist>
+              </div>
+              <div class="field">
+                <label for="station-tags">标签</label>
+                <input
+                  id="station-tags"
+                  type="text"
+                  placeholder="逗号分隔，例如 西部, 内陆"
+                />
+              </div>
+              <div class="field" id="station-seed-wrapper">
+                <label class="switch-row" for="station-seed-default">
+                  <input id="station-seed-default" type="checkbox" checked />
+                  <span class="switch"></span>
+                  <span>按默认配置生成天线</span>
+                </label>
+                <small>新增时默认创建 Ka、S、Ka+S 各 1 面。</small>
+              </div>
+            </div>
+          </section>
+
+          <section class="form-section">
+            <h4>站址位置</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="station-lat">纬度 <span class="req">*</span></label>
+                <input
+                  id="station-lat"
+                  type="number"
+                  step="0.000001"
+                  min="-90"
+                  max="90"
+                  placeholder="30.873800"
+                  required
+                />
+                <small>WGS84，单位 deg。</small>
+              </div>
+              <div class="field">
+                <label for="station-lon">经度 <span class="req">*</span></label>
+                <input
+                  id="station-lon"
+                  type="number"
+                  step="0.000001"
+                  min="-180"
+                  max="180"
+                  placeholder="121.899300"
+                  required
+                />
+                <small>WGS84，单位 deg。</small>
+              </div>
+              <div class="field">
+                <label for="station-alt">海拔 <span class="req">*</span></label>
+                <input
+                  id="station-alt"
+                  type="number"
+                  step="0.1"
+                  min="-500"
+                  max="9000"
+                  placeholder="4.0"
+                  required
+                />
+                <small>站址海拔，单位 m。</small>
+              </div>
+            </div>
+          </section>
+
+          <details class="form-section details-section" open>
+            <summary>
+              <span>扩展参数</span>
+              <small>方位遮蔽、站级不可用区间</small>
+            </summary>
+            <div class="details-body">
+              <div class="sub-section">
+                <div class="sub-heading">
+                  <div>
+                    <h5>方位遮蔽角</h5>
+                    <small>描述地形或建筑造成的方向性遮挡；没有就留空。</small>
+                  </div>
+                  <button id="add-station-horizon" class="btn btn-ghost btn-xs" type="button">
+                    + 添加遮蔽点
+                  </button>
+                </div>
+                <div id="station-horizon-list" class="dynamic-list"></div>
+              </div>
+
+              <div class="sub-section">
+                <div class="sub-heading">
+                  <div>
+                    <h5>站级不可用区间</h5>
+                    <small>全站断电、网络中断、站级维护等，会影响站下所有天线；时间按北京时间填写。</small>
+                  </div>
+                  <button id="add-station-outage" class="btn btn-ghost btn-xs" type="button">
+                    + 添加区间
+                  </button>
+                </div>
+                <div id="station-outage-list" class="dynamic-list"></div>
+              </div>
+
+              <div class="field">
+                <label for="station-notes">备注</label>
+                <textarea
+                  id="station-notes"
+                  rows="3"
+                  maxlength="3000"
+                  placeholder="站址说明、设备情况、待核实事项等"
+                ></textarea>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn btn-primary" type="submit">保存站点</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="antenna-dialog" class="modal modal-wide" aria-labelledby="antenna-dialog-title">
+      <form id="antenna-form" class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">天线配置</span>
+            <h3 id="antenna-dialog-title">新增天线</h3>
+            <p id="antenna-dialog-subtitle" class="modal-subtitle"></p>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">
+            ×
+          </button>
+        </header>
+
+        <div class="modal-body">
+          <div id="antenna-form-error" class="form-error" hidden></div>
+
+          <section class="form-section">
+            <h4>身份与频段能力</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="antenna-code">天线编号 <span class="req">*</span></label>
+                <input
+                  id="antenna-code"
+                  type="text"
+                  maxlength="32"
+                  placeholder="例如 KSH-KA2"
+                  autocomplete="off"
+                  required
+                />
+                <small>全局唯一，会自动转大写。</small>
+              </div>
+              <div class="field">
+                <label for="antenna-name">天线名称 <span class="req">*</span></label>
+                <input
+                  id="antenna-name"
+                  type="text"
+                  maxlength="80"
+                  placeholder="例如 Ka 数传天线 2"
+                  required
+                />
+              </div>
+              <div class="field field-check">
+                <label class="switch-row" for="antenna-enabled">
+                  <input id="antenna-enabled" type="checkbox" />
+                  <span class="switch"></span>
+                  <span>参与调度</span>
+                </label>
+                <small>停用后仍保留参数。</small>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field-label">频段类型 <span class="req">*</span></span>
+              <div class="band-mode-picker" role="radiogroup" aria-label="频段类型">
+                <label class="band-mode-card">
+                  <input type="radio" name="band_mode" value="KA" />
+                  <span class="band-mode-content">
+                    <span class="band-pill band-ka">Ka</span>
+                    <strong>纯 Ka</strong>
+                    <small>仅 Ka 链路</small>
+                  </span>
+                </label>
+                <label class="band-mode-card">
+                  <input type="radio" name="band_mode" value="S" />
+                  <span class="band-mode-content">
+                    <span class="band-pill band-s">S</span>
+                    <strong>纯 S</strong>
+                    <small>仅 S 链路</small>
+                  </span>
+                </label>
+                <label class="band-mode-card">
+                  <input type="radio" name="band_mode" value="KAS" />
+                  <span class="band-mode-content">
+                    <span class="band-pill-stack">
+                      <span class="band-pill band-ka">Ka</span>
+                      <span class="band-plus">+</span>
+                      <span class="band-pill band-s">S</span>
+                    </span>
+                    <strong>Ka + S 复合</strong>
+                    <small>同一指向可同时接收 Ka 和 S</small>
+                  </span>
+                </label>
+              </div>
+              <div id="antenna-dual-note" class="inline-note" hidden>
+                <span class="inline-note-mark">!</span>
+                Ka 与 S 可同时接收，但同一时刻只能指向一颗卫星；不会同时服务两颗星。
+              </div>
+            </div>
+          </section>
+
+          <section id="antenna-ka-section" class="form-section band-block">
+            <div class="section-title-row">
+              <div>
+                <h4><span class="band-pill band-ka">Ka</span> 频段参数</h4>
+                <small>业务数据链路；包含雨衰余量、速率档和链路频率。</small>
+              </div>
+            </div>
+            <div class="form-grid four">
+              <div class="field">
+                <label for="ka-min-el">最低仰角</label>
+                <div class="unit-input">
+                  <input id="ka-min-el" type="number" step="0.1" min="0" max="90" />
+                  <span>deg</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ka-max-rate">晴空数传速率</label>
+                <div class="unit-input">
+                  <input id="ka-max-rate" type="number" step="1" min="0" />
+                  <span>Mbps</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ka-freq">雨衰计算频率</label>
+                <div class="unit-input">
+                  <input id="ka-freq" type="number" step="0.1" min="1" max="100" />
+                  <span>GHz</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ka-pol">极化</label>
+                <select id="ka-pol">
+                  <option value="H">H</option>
+                  <option value="V">V</option>
+                  <option value="RHCP">RHCP</option>
+                  <option value="LHCP">LHCP</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ka-clear-margin">晴空链路余量</label>
+                <div class="unit-input">
+                  <input id="ka-clear-margin" type="number" step="0.1" />
+                  <span>dB</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ka-min-remaining">最低剩余余量</label>
+                <div class="unit-input">
+                  <input id="ka-min-remaining" type="number" step="0.1" />
+                  <span>dB</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ka-rain-limit">雨衰限制（推导）</label>
+                <div class="unit-input unit-input-readonly">
+                  <input id="ka-rain-limit" type="text" readonly tabindex="-1" />
+                  <span>dB</span>
+                </div>
+                <small>由“晴空余量 − 最低剩余余量”计算。</small>
+              </div>
+            </div>
+
+            <div class="sub-section">
+              <div class="sub-heading">
+                <div>
+                  <h5>余量 → 速率档</h5>
+                  <small>剩余余量不低于阈值时，对应可用数传速率。</small>
+                </div>
+                <button id="add-ka-rate-row" class="btn btn-ghost btn-xs" type="button">
+                  + 添加档位
+                </button>
+              </div>
+              <div id="ka-rate-profile-list" class="dynamic-list"></div>
+            </div>
+          </section>
+
+          <section id="antenna-s-section" class="form-section band-block">
+            <div class="section-title-row">
+              <div>
+                <h4><span class="band-pill band-s">S</span> 频段参数</h4>
+                <small>通常用于测控链路；不计入 Ka 雨衰门限。</small>
+              </div>
+            </div>
+            <div class="form-grid four">
+              <div class="field">
+                <label for="s-min-el">最低仰角</label>
+                <div class="unit-input">
+                  <input id="s-min-el" type="number" step="0.1" min="0" max="90" />
+                  <span>deg</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="s-max-rate">业务速率</label>
+                <div class="unit-input">
+                  <input id="s-max-rate" type="number" step="1" min="0" />
+                  <span>Mbps</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <details class="form-section details-section" open>
+            <summary>
+              <span>跟踪与保护参数</span>
+              <small>仅换星时按双轴转动时间与最低准备时间的较大值另加稳定时间</small>
+            </summary>
+            <div class="details-body">
+              <div class="form-grid four">
+                <div class="field">
+                  <label for="antenna-prep">最低换星准备时间</label>
+                  <div class="unit-input">
+                    <input id="antenna-prep" type="number" step="1" min="0" />
+                    <span>s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-settle">稳定时间</label>
+                  <div class="unit-input">
+                    <input id="antenna-settle" type="number" step="0.1" min="0" />
+                    <span>s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-az-slew">方位转动速率</label>
+                  <div class="unit-input">
+                    <input id="antenna-az-slew" type="number" step="any" min="0.000001" required />
+                    <span>°/s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-el-slew">俯仰转动速率</label>
+                  <div class="unit-input">
+                    <input id="antenna-el-slew" type="number" step="any" min="0.000001" required />
+                    <span>°/s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-az-min">方位角下限</label>
+                  <div class="unit-input">
+                    <input id="antenna-az-min" type="number" step="0.1" min="0" max="360" />
+                    <span>deg</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-az-max">方位角上限</label>
+                  <div class="unit-input">
+                    <input id="antenna-az-max" type="number" step="0.1" min="0" max="360" />
+                    <span>deg</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-max-el">最高仰角</label>
+                  <div class="unit-input">
+                    <input id="antenna-max-el" type="number" step="0.1" min="0" max="90" />
+                    <span>deg</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid four">
+                <div class="field">
+                  <label for="antenna-gust-stow">阵风收藏门限</label>
+                  <div class="unit-input">
+                    <input id="antenna-gust-stow" type="number" step="0.1" min="0" />
+                    <span>m/s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-gust-restore">阵风恢复门限</label>
+                  <div class="unit-input">
+                    <input id="antenna-gust-restore" type="number" step="0.1" min="0" />
+                    <span>m/s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-stow-lead">提前收藏时间</label>
+                  <div class="unit-input">
+                    <input id="antenna-stow-lead" type="number" step="1" min="0" />
+                    <span>s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-restore-delay">恢复延迟</label>
+                  <div class="unit-input">
+                    <input id="antenna-restore-delay" type="number" step="1" min="0" />
+                    <span>s</span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="antenna-safe-window">连续安全风速窗口</label>
+                  <div class="unit-input">
+                    <input id="antenna-safe-window" type="number" step="1" min="0" />
+                    <span>s</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details class="form-section details-section" open>
+            <summary>
+              <span>可用性、设备与服务范围</span>
+              <small>不可用区间、允许服务的卫星</small>
+            </summary>
+            <div class="details-body">
+              <div class="sub-section">
+                <div class="sub-heading">
+                  <div>
+                    <h5>天线不可用区间</h5>
+                    <small>计划维护、故障或校准；与静态参数分开存；时间按北京时间填写。</small>
+                  </div>
+                  <button id="add-antenna-outage" class="btn btn-ghost btn-xs" type="button">
+                    + 添加区间
+                  </button>
+                </div>
+                <div id="antenna-outage-list" class="dynamic-list"></div>
+              </div>
+
+              <div class="form-grid three">
+                <div class="field">
+                  <label for="antenna-allowed-sats">允许服务的卫星</label>
+                  <input
+                    id="antenna-allowed-sats"
+                    type="text"
+                    placeholder="留空表示全部；可填写 SAT-01, SAT-02"
+                  />
+                </div>
+              </div>
+
+            </div>
+          </details>
+        </div>
+
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn btn-primary" type="submit">保存天线</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="maintenance-dialog" class="modal" aria-labelledby="maintenance-dialog-title">
+      <form id="maintenance-form" class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">维护上报</span>
+            <h3 id="maintenance-dialog-title">报维护 / 不可用</h3>
+            <p id="maintenance-dialog-target" class="modal-subtitle"></p>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body">
+          <div id="maintenance-form-error" class="form-error" hidden></div>
+          <input id="maintenance-target-type" type="hidden" />
+          <input id="maintenance-target-id" type="hidden" />
+          <div class="form-grid two">
+            <div class="field">
+              <label for="maintenance-kind">类型</label>
+              <select id="maintenance-kind"></select>
+            </div>
+            <div class="field">
+              <label for="maintenance-reason">原因 / 备注</label>
+              <input id="maintenance-reason" type="text" maxlength="300" placeholder="例如 例行检修、设备故障、校准" />
+            </div>
+          </div>
+          <div class="form-grid two">
+            <div class="field">
+              <label for="maintenance-start">开始时间（北京时间） <span class="req">*</span></label>
+              <input id="maintenance-start" type="datetime-local" step="60" required />
+            </div>
+            <div class="field">
+              <label for="maintenance-end">结束时间（北京时间） <span class="req">*</span></label>
+              <input id="maintenance-end" type="datetime-local" step="60" required />
+            </div>
+          </div>
+          <p class="modal-subtitle">站点级维护会影响站下所有天线；天线级维护只影响该天线。提交后调度会避开该时段。</p>
+        </div>
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn btn-primary" type="submit">提交维护</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="maintenance-manage-dialog" class="modal modal-wide" aria-labelledby="maintenance-manage-title">
+      <div class="modal-form">
+      <header class="modal-header">
+        <div>
+          <span class="eyebrow">调度可用性</span>
+          <h3 id="maintenance-manage-title">维护管理</h3>
+          <p class="modal-subtitle">可取消误报的站点或天线维护记录；取消后调度重新可用。</p>
+        </div>
+        <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body">
+        <div id="maintenance-manage-body"></div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-ghost" type="button" data-close-dialog>关闭</button>
+      </footer>
+      </div>
+    </dialog>
+
+    <dialog id="task-dialog" class="modal modal-wide" aria-labelledby="task-dialog-title">
+      <form id="task-form" class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">任务计划</span>
+            <h3 id="task-dialog-title">新增任务</h3>
+            <p class="modal-subtitle">时间输入按北京时间，代码和接口按 UTC 保存。</p>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body">
+          <div id="task-form-error" class="form-error" hidden></div>
+
+          <section class="form-section">
+            <h4>任务基本信息</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="task-code">任务编号 <span class="req">*</span></label>
+                <input id="task-code" type="text" maxlength="24" placeholder="例如 T-001" autocomplete="off" required />
+                <small>全局唯一，会自动转大写。</small>
+              </div>
+              <div class="field">
+                <label for="task-name">任务名称 <span class="req">*</span></label>
+                <input id="task-name" type="text" maxlength="120" placeholder="例如 卫星 01 数传任务" required />
+              </div>
+              <div class="field field-check">
+                <label class="switch-row" for="task-enabled">
+                  <input id="task-enabled" type="checkbox" />
+                  <span class="switch"></span>
+                  <span>参与调度</span>
+                </label>
+                <small>停用后仍保留任务配置。</small>
+              </div>
+            </div>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="task-satellite">目标卫星 <span class="req">*</span></label>
+                <select id="task-satellite" required></select>
+              </div>
+              <div class="field">
+                <label for="task-priority">优先级</label>
+                <select id="task-priority">
+                  <option value="P1">P1 高优先级</option>
+                  <option value="P2">P2 常规</option>
+                  <option value="P3">P3 普通</option>
+                </select>
+              </div>
+              <div class="field field-check">
+                <span class="badge badge-muted">不限制同星同日多任务</span>
+                <small>同一颗星同一天可以配置多条任务。</small>
+              </div>
+            </div>
+          </section>
+
+          <section class="form-section">
+            <h4>时间窗口与资源需求</h4>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="task-start">最早开始（北京时间） <span class="req">*</span></label>
+                <input id="task-start" type="datetime-local" step="60" required />
+              </div>
+              <div class="field">
+                <label for="task-end">最晚结束（北京时间） <span class="req">*</span></label>
+                <input id="task-end" type="datetime-local" step="60" required />
+              </div>
+            </div>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="task-duration-min">最短服务时长</label>
+                <div class="unit-input">
+                  <input id="task-duration-min" type="number" min="0.5" step="0.5" value="8" />
+                  <span>min</span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="task-ka">Ka 天线需求</label>
+                <input id="task-ka" type="number" min="0" max="8" step="1" value="2" />
+              </div>
+              <div class="field">
+                <label for="task-s">S 天线需求</label>
+                <input id="task-s" type="number" min="0" max="8" step="1" value="1" />
+              </div>
+            </div>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="task-data">待传数据量</label>
+                <div class="unit-input">
+                  <input id="task-data" type="number" min="0" step="0.1" value="0" />
+                  <span>GB</span>
+                </div>
+                <small>按十进制 GB 记录；后续用于数据收益目标。</small>
+              </div>
+              <div class="field">
+                <label>站点限制</label>
+                <div id="task-station-choices" class="station-choice-grid"></div>
+                <small>不选表示所有站点都可以。</small>
+              </div>
+            </div>
+            <div class="form-grid two">
+              <div class="field">
+                <label for="task-resume-mode">中断后续传规则</label>
+                <select id="task-resume-mode">
+                  <option value="continuous">连续跟踪（默认）</option>
+                  <option value="resumable">可续传</option>
+                </select>
+                <small>连续跟踪要求剩余服务在连续窗口内完成；可续传允许保留进度后分段续传。</small>
+              </div>
+            </div>
+          </section>
+
+          <section class="form-section">
+            <div class="field">
+              <label for="task-notes">备注</label>
+              <textarea id="task-notes" rows="3" maxlength="3000" placeholder="任务来源、业务说明、特殊约束等"></textarea>
+            </div>
+          </section>
+        </div>
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn btn-primary" type="submit">保存任务</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="satellite-dialog" class="modal" aria-labelledby="satellite-dialog-title">
+      <form id="satellite-form" class="modal-form">
+        <header class="modal-header">
+          <div>
+            <span class="eyebrow">卫星档案</span>
+            <h3 id="satellite-dialog-title">编辑 TLE</h3>
+            <p id="satellite-dialog-subtitle" class="modal-subtitle"></p>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+        </header>
+        <div class="modal-body">
+          <div id="satellite-form-error" class="form-error" hidden></div>
+          <section class="form-section">
+            <div class="form-grid three">
+              <div class="field">
+                <label for="satellite-code">卫星编号</label>
+                <input id="satellite-code" type="text" readonly />
+                <small>当前按 8 颗固定星配置。</small>
+              </div>
+              <div class="field">
+                <label for="satellite-name">显示名称 <span class="req">*</span></label>
+                <input id="satellite-name" type="text" maxlength="120" required />
+              </div>
+              <div class="field field-check">
+                <label class="switch-row" for="satellite-enabled">
+                  <input id="satellite-enabled" type="checkbox" />
+                  <span class="switch"></span>
+                  <span>参与调度</span>
+                </label>
+              </div>
+            </div>
+            <div id="satellite-tle-summary" class="tle-summary"></div>
+          </section>
+          <section class="form-section">
+            <h4>TLE 双行根</h4>
+            <div class="field">
+              <label for="satellite-tle-name">TLE 名称行</label>
+              <input id="satellite-tle-name" type="text" maxlength="120" />
+            </div>
+            <div class="field">
+              <label for="satellite-tle-line1">第 1 行 <span class="req">*</span></label>
+              <textarea id="satellite-tle-line1" class="tle-line-input" rows="2" spellcheck="false" required></textarea>
+            </div>
+            <div class="field">
+              <label for="satellite-tle-line2">第 2 行 <span class="req">*</span></label>
+              <textarea id="satellite-tle-line2" class="tle-line-input" rows="2" spellcheck="false" required></textarea>
+            </div>
+            <div class="inline-note">
+              <span class="inline-note-mark">!</span>
+              TLE 档案本身只做长度、校验和、NORAD 一致性和参数解析；三维态势另行使用 Orekit 传播。
+            </div>
+          </section>
+          <section class="form-section">
+            <h4>每日建链需求</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="satellite-daily-hours">每日最低建链（小时）</label>
+                <input id="satellite-daily-hours" type="number" min="0" max="24" step="1" value="4" />
+              </div>
+              <div class="field">
+                <label for="satellite-daily-minutes">分钟</label>
+                <input id="satellite-daily-minutes" type="number" min="0" max="59" step="1" value="0" />
+              </div>
+              <div class="field field-check">
+                <span class="inline-note">
+                  <span class="inline-note-mark">i</span>
+                  按北京时间自然日累计；最低需求是保障值，不是建链时间上限。
+                </span>
+              </div>
+            </div>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="satellite-link-setup">建链耗时（秒）</label>
+                <input id="satellite-link-setup" type="number" min="0" max="3600" step="1" value="0" required />
+              </div>
+              <div class="field">
+                <label for="satellite-link-teardown">拆链耗时（秒）</label>
+                <input id="satellite-link-teardown" type="number" min="0" max="3600" step="1" value="0" required />
+              </div>
+              <div class="field field-check">
+                <span class="inline-note">任一耗时大于 0 时，换天线须先拆再建，两段耗时相加后向上取整到分钟，期间不计有效建链。均为 0 时允许无缝交接。</span>
+              </div>
+            </div>
+          </section>
+          <section class="form-section">
+            <h4>高仰角时长要求</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="satellite-high-el-deg">仰角门槛（°）</label>
+                <input id="satellite-high-el-deg" type="number" min="1" max="90" step="1" value="30" />
+              </div>
+              <div class="field">
+                <label for="satellite-high-el-hours">每日至少（小时）</label>
+                <input id="satellite-high-el-hours" type="number" min="0" max="24" step="1" value="0" />
+              </div>
+              <div class="field">
+                <label for="satellite-high-el-minutes">分钟</label>
+                <input id="satellite-high-el-minutes" type="number" min="0" max="59" step="1" value="0" />
+              </div>
+            </div>
+            <div class="inline-note">
+              <span class="inline-note-mark">i</span>
+              按北京时间自然日统计；只有当日已建立的 2Ka+1S 三条链路最低仰角都不低于门槛时，才计入高仰角时长。设为 0 表示不启用。
+            </div>
+          </section>
+          <section class="form-section">
+            <h4>三条链路优先级（2 Ka + 1 S，三条仍需同时建立）</h4>
+            <div class="form-grid three">
+              <div class="field">
+                <label for="satellite-priority-ka1">Ka1</label>
+                <input id="satellite-priority-ka1" type="number" min="1" max="9" step="1" value="2" />
+              </div>
+              <div class="field">
+                <label for="satellite-priority-ka2">Ka2</label>
+                <input id="satellite-priority-ka2" type="number" min="1" max="9" step="1" value="2" />
+              </div>
+              <div class="field">
+                <label for="satellite-priority-s">S</label>
+                <input id="satellite-priority-s" type="number" min="1" max="9" step="1" value="1" />
+              </div>
+            </div>
+            <div class="inline-note">
+              <span class="inline-note-mark">i</span>
+              数值越高优先级越高。优先级用于设定链路质量权重和调度偏好，不会取消 2Ka+1S 的完整建链要求。
+            </div>
+          </section>
+          <section class="form-section">
+            <div class="field">
+              <label for="satellite-notes">备注</label>
+              <textarea id="satellite-notes" rows="2" maxlength="3000"></textarea>
+            </div>
+          </section>
+        </div>
+        <footer class="modal-footer">
+          <button class="btn btn-ghost" type="button" data-close-dialog>取消</button>
+          <button class="btn btn-primary" type="submit">保存 TLE</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <script src="/api/v1/schedule/static/shell.js" defer></script>
+    <script src="/api/v1/schedule/static/app.js" defer></script>
+    <script src="/api/v1/schedule/static/planning.js" defer></script>
+    <script type="module" src="/api/v1/schedule/static/situation.js"></script>
+    <script type="module" src="/api/v1/schedule/static/workbench.js"></script>
+  </body>
+</html>

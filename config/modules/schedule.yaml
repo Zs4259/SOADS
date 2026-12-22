@@ -1,0 +1,9 @@
+# 多星调度（schedule）模块私有配置 —— 模块 B 的独立应用整体接入 SOADS 底座
+schedule:
+  # 模块 B 的完整应用（后端、前端、数据）位于 backend/app/modules/schedule/bmodule/
+  app_entry: "/api/v1/schedule/"
+  ui_entry: "/api/v1/schedule/"
+  seed_dir: "backend/app/modules/schedule/bmodule/data"
+  runtime_dir: "backend/var/schedule"   # 首次启动从种子复制，之后写入运行时目录（不入 Git）
+  history_backend: "sqlite"     # 接入后默认使用 SQLite 历史库，避免依赖本机 MySQL
+  notes: "页面与接口由模块 B 自带；除 /api/v1/schedule 前缀外保持模块 B 原有行为。"

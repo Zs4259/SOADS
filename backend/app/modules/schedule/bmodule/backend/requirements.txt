@@ -1,0 +1,10 @@
+fastapi==0.168.1
+uvicorn==0.57.0
+pydantic==2.14.4
+orekit-jpype==13.1.9.0
+jpype1==1.7.1
+sgp4==2.27
+ortools==9.15.6755
+pymoo==0.6.2
+httpx==0.29.0
+PyMySQL==1.2.4

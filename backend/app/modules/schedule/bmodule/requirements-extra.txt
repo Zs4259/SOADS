@@ -1,0 +1,6 @@
+# 模块 B 额外依赖（底座 pyproject 未包含；其余依赖与底座相同）
+jpype1==1.7.1
+orekit_jpype==13.1.9.0
+ortools==9.15.6755
+pymoo==0.6.2
+PyMySQL==1.2.4

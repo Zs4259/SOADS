@@ -1,0 +1,144 @@
+/* SOADS 嵌入模式：模块 B 被 iframe 载入底座 /m/schedule 页面时生效。 */
+html.embedded {
+  --embed-bg: #0b1220;
+  --embed-surface: #111a2b;
+  --embed-border: #24324a;
+  --embed-text: #e6edf7;
+  --embed-text-2: #9fb0c8;
+}
+
+html.embedded body {
+  min-height: 100vh;
+}
+
+html.embedded .app-shell {
+  flex-direction: column;
+}
+
+/* 模块 B 原来的左侧导航在底座里变成顶部横向页签，避免双层侧栏挤压内容。 */
+html.embedded .sidebar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 100%;
+  height: auto;
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 18px;
+  background: linear-gradient(100deg, #142642, #0c182e 55%, #0a1427);
+  border-bottom: 1px solid var(--embed-border);
+  scrollbar-width: none;
+}
+
+html.embedded .sidebar::-webkit-scrollbar {
+  display: none;
+}
+
+html.embedded .brand,
+html.embedded .sidebar-footer,
+html.embedded .nav-section-label {
+  display: none;
+}
+
+html.embedded .nav {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+html.embedded .nav-item {
+  min-height: 34px;
+  flex: none;
+  gap: 7px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: #bdcbe2;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+html.embedded .nav-item .ico {
+  width: 16px;
+  height: 16px;
+}
+
+html.embedded .nav-item.active {
+  background: linear-gradient(100deg, #245def, #207cea);
+  color: #fff;
+}
+
+html.embedded #nav-toggle {
+  display: none;
+}
+
+html.embedded .main-area {
+  flex: 1;
+  min-width: 0;
+}
+
+html.embedded .topbar {
+  padding: 10px 22px;
+  background: var(--embed-bg);
+  border-bottom: 1px solid var(--embed-border);
+  color: var(--embed-text-2);
+}
+
+html.embedded .topbar-title > #topbar-eyebrow,
+html.embedded .topbar-title > .ico {
+  display: none;
+}
+
+html.embedded .topbar-title {
+  color: var(--embed-text-2);
+}
+
+html.embedded .topbar-title h1 {
+  color: var(--embed-text);
+  font-size: 15px;
+}
+
+html.embedded .topbar-actions {
+  color: var(--embed-text-2);
+}
+
+html.embedded .sync-status {
+  background: var(--embed-surface);
+  border-color: var(--embed-border);
+  color: var(--embed-text-2);
+}
+
+html.embedded .btn-ghost {
+  background: var(--embed-surface);
+  border-color: var(--embed-border);
+  color: var(--embed-text);
+}
+
+html.embedded .btn-ghost:hover {
+  background: #17233a;
+  border-color: #334966;
+  color: #fff;
+}
+
+html.embedded .page-content {
+  padding: 18px 20px 24px;
+}
+
+/* 底座里可用的横向空间比模块 B 独立运行时略窄，收紧栏宽避免表格内部横滚。 */
+@media (min-width: 1121px) {
+  html.embedded .workspace {
+    grid-template-columns: 292px minmax(0, 1fr);
+  }
+}
+
+html.embedded .detail-inner {
+  padding: 18px 18px 20px;
+}
+
+html.embedded .utc-clock {
+  display: none;
+}

@@ -1,0 +1,672 @@
+{
+  "version": 1,
+  "stations": [
+    {
+      "code": "KSH",
+      "name": "喀什",
+      "lat_deg": 39.47,
+      "lon_deg": 75.99,
+      "altitude_m": 1289.0,
+      "enabled": true,
+      "timezone": "Asia/Shanghai",
+      "tags": [
+        "西部"
+      ],
+      "notes": "仿真站址：喀什（城市级近似，可按需要调整）。",
+      "horizon_mask": [],
+      "outage_intervals": [],
+      "id": "st-ksh",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T08:18:16Z"
+    },
+    {
+      "code": "HS",
+      "name": "海事",
+      "lat_deg": 30.8738,
+      "lon_deg": 121.8993,
+      "altitude_m": 4.0,
+      "enabled": true,
+      "timezone": "Asia/Shanghai",
+      "tags": [
+        "华东",
+        "临港"
+      ],
+      "notes": "临港仿真站址：按上海海事大学临港校区附近坐标，不要求真实精确站址。",
+      "horizon_mask": [],
+      "outage_intervals": [],
+      "id": "st-hs",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-17T08:06:00Z"
+    },
+    {
+      "code": "JMS",
+      "name": "佳木斯",
+      "lat_deg": 46.8,
+      "lon_deg": 130.32,
+      "altitude_m": 80.0,
+      "enabled": true,
+      "timezone": "Asia/Shanghai",
+      "tags": [
+        "东北"
+      ],
+      "notes": "仿真站址：佳木斯（城市级近似，可按需要调整）。",
+      "horizon_mask": [],
+      "outage_intervals": [],
+      "id": "st-jms",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T08:18:10Z"
+    },
+    {
+      "code": "HN",
+      "name": "海南",
+      "lat_deg": 20.06,
+      "lon_deg": 110.32,
+      "altitude_m": 20.0,
+      "enabled": true,
+      "timezone": "Asia/Shanghai",
+      "tags": [
+        "华南",
+        "海南"
+      ],
+      "notes": "仿真站址：暂按海口附近，可按需要在文昌、三亚等位置调整。",
+      "horizon_mask": [],
+      "outage_intervals": [],
+      "id": "st-hn",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-17T03:25:11Z"
+    }
+  ],
+  "antennas": [
+    {
+      "code": "KSH-KA1",
+      "name": "Ka 数传天线 1",
+      "enabled": true,
+      "band_mode": "KAS",
+      "ka": {
+        "min_elevation_deg": 9.9,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 101.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-ksh-ka1",
+      "station_id": "st-ksh",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-21T03:16:21Z"
+    },
+    {
+      "code": "KSH-S1",
+      "name": "S 测控天线 1",
+      "enabled": true,
+      "band_mode": "S",
+      "ka": null,
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-ksh-s1",
+      "station_id": "st-ksh",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-17T08:40:22Z"
+    },
+    {
+      "code": "KSH-KAS1",
+      "name": "Ka+S 复合天线 1",
+      "enabled": true,
+      "band_mode": "KAS",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-ksh-kas1",
+      "station_id": "st-ksh",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T01:11:14Z"
+    },
+    {
+      "code": "HS-KA1",
+      "name": "Ka 数传天线 1",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hs-ka1",
+      "station_id": "st-hs",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-22T02:25:25Z"
+    },
+    {
+      "code": "HS-S1",
+      "name": "S 测控天线 1",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hs-s1",
+      "station_id": "st-hs",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-22T02:25:28Z"
+    },
+    {
+      "code": "HS-KAS1",
+      "name": "Ka+S 复合天线 1",
+      "enabled": true,
+      "band_mode": "KAS",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hs-kas1",
+      "station_id": "st-hs",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T01:11:22Z"
+    },
+    {
+      "code": "JMS-KA1",
+      "name": "Ka 数传天线 1",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-jms-ka1",
+      "station_id": "st-jms",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T01:11:01Z"
+    },
+    {
+      "code": "JMS-S1",
+      "name": "S 测控天线 1",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-jms-s1",
+      "station_id": "st-jms",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-22T02:25:37Z"
+    },
+    {
+      "code": "JMS-KAS1",
+      "name": "Ka+S 复合天线 1",
+      "enabled": true,
+      "band_mode": "KAS",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-jms-kas1",
+      "station_id": "st-jms",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-17T02:14:46Z"
+    },
+    {
+      "code": "HN-KA1",
+      "name": "Ka 数传天线 1",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hn-ka1",
+      "station_id": "st-hn",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T01:51:07Z"
+    },
+    {
+      "code": "HN-S1",
+      "name": "S 测控天线 1",
+      "enabled": true,
+      "band_mode": "S",
+      "ka": null,
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hn-s1",
+      "station_id": "st-hn",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-18T01:11:32Z"
+    },
+    {
+      "code": "HN-KAS1",
+      "name": "Ka+S 复合天线 1",
+      "enabled": true,
+      "band_mode": "KAS",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": {
+        "min_elevation_deg": 5.0,
+        "max_data_rate_mbps": 0.0
+      },
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-hn-kas1",
+      "station_id": "st-hn",
+      "created_at": "2026-12-17T02:14:46Z",
+      "updated_at": "2026-12-17T02:14:46Z"
+    },
+    {
+      "code": "JMS-KAS2",
+      "name": "Ka+S 复合天线 2",
+      "enabled": true,
+      "band_mode": "KA",
+      "ka": {
+        "min_elevation_deg": 10.0,
+        "max_data_rate_mbps": 100.0,
+        "frequency_ghz": 20.0,
+        "polarization": "H",
+        "clear_sky_margin_db": 8.0,
+        "min_remaining_margin_db": 0.0,
+        "rate_profile": [
+          {
+            "margin_db": 5.0,
+            "rate_mbps": 100.0
+          },
+          {
+            "margin_db": 2.0,
+            "rate_mbps": 70.0
+          },
+          {
+            "margin_db": 0.0,
+            "rate_mbps": 40.0
+          }
+        ]
+      },
+      "s": null,
+      "prep_time_s": 120.0,
+      "settle_time_s": 5.0,
+      "az_slew_deg_s": 0.8,
+      "el_slew_deg_s": 0.5,
+      "azimuth_min_deg": 0.0,
+      "azimuth_max_deg": 360.0,
+      "max_elevation_deg": 90.0,
+      "gust_stow_ms": 17.2,
+      "gust_restore_ms": 14.0,
+      "stow_lead_s": 60.0,
+      "restore_delay_s": 300.0,
+      "safe_wind_window_s": 300.0,
+      "allowed_satellite_ids": [],
+      "unavailable_intervals": [],
+      "id": "ant-3d8c269efc",
+      "station_id": "st-jms",
+      "created_at": "2026-12-22T02:42:58Z",
+      "updated_at": "2026-12-22T02:42:58Z"
+    }
+  ],
+  "updated_at": "2026-12-22T02:42:58Z"
+}
