@@ -1,7 +1,8 @@
 """气象态势 service：真实模式由后端进程内直连上游取降雨/阵风/短临雨衰，demo_mode 返回确定性 fixture。
 
+站点与天线：优先只读模块 B（schedule）的运行时 ``resources.json``；不可用时回退底座主数据。
 数据源（进程内复用 ENV Gateway 核心适配器，不依赖外部 8101 服务）：
-- 实况：彩云雷达实况 + Open-Meteo 补齐阵风/0°C 层（字段级合并，field_sources 记录来源）
+- 实况：Open-Meteo（current，含降雨率、阵风、0°C 层）
 - 24h 预报：Open-Meteo（逐小时，含阵风；步长 60 min）
 - 短临 Ka 雨衰：ITU-R P.838/P.618 简化模型（30 GHz，最长 6 h，0°C 层取 Open-Meteo）
 - 雷达：RainViewer 雷达帧/瓦片 + Esri 深色底图，由本模块后端代理（前端不直连外网）
@@ -38,13 +39,13 @@ from app.contracts.visual import (
 )
 from app.core import env_data
 from app.core.artifacts import artifact_store
-from app.core.catalog import get_catalog
 from app.core.config import REPO_ROOT, load_yaml
 from app.core.errors import AppError
 from app.core.module import PlatformContext
 from app.core.timeutil import parse_utc, to_utc_z
 
 from . import schemas
+from . import station_source
 from .fixtures import demo_fixtures as fx
 
 logger = logging.getLogger("soads.weather")
@@ -183,24 +184,21 @@ def gust_severity(gust_ms: float | None, th: dict[str, float]) -> Severity:
     return "info"
 
 
-def _resolve_station(station_id: str | None):
-    catalog = get_catalog()
-    if station_id:
-        station = catalog.get_station(station_id)
-        if station is None:
-            raise AppError("NOT_FOUND", 404, "站点不存在", f"主数据中不存在站点 {station_id}")
-        return station
-    stations = catalog.stations()
-    if not stations:
-        raise AppError("MODULE_UNAVAILABLE", 503, "主数据为空", "主数据中没有任何站点")
-    return stations[0]
+def _resolve_station(ctx: PlatformContext, station_id: str | None) -> station_source.WeatherStation:
+    station = station_source.get_station(ctx, station_id)
+    if station is None:
+        if station_id:
+            raise AppError("NOT_FOUND", 404, "站点不存在", f"站点数据中不存在站点 {station_id}")
+        raise AppError("MODULE_UNAVAILABLE", 503, "站点为空", "站点数据中没有任何站点")
+    return station
 
 
-def _antenna_counts(station_id: str) -> schemas.AntennaCount:
-    antennas = get_catalog().antennas_of(station_id)
-    ka = sum(1 for a in antennas if a.band == "ka")
-    s_band = sum(1 for a in antennas if a.band == "s")
-    return schemas.AntennaCount(ka=ka, s=s_band, total=len(antennas))
+def _antenna_counts(station: station_source.WeatherStation) -> schemas.AntennaCount:
+    return schemas.AntennaCount(
+        ka=len(station.ka_antenna_ids),
+        s=len(station.s_antenna_ids),
+        total=len(station.antenna_ids),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -211,7 +209,7 @@ def build_demo_snapshot(ctx: PlatformContext) -> dict[str, Any]:
     t0 = ctx.now_utc.replace(minute=0, second=0, microsecond=0)
     hours = _forecast_hours()
     stations: dict[str, Any] = {}
-    for st in get_catalog().stations():
+    for st in station_source.list_stations(ctx):
         stations[st.id] = {
             "current": fx.demo_current(st.id, t0),
             "forecast": fx.demo_forecast(st.id, t0, hours),
@@ -286,19 +284,104 @@ def _clean_forecast(data: dict[str, Any], fallback_ts: datetime) -> dict[str, An
     }
 
 
+def _open_meteo_bundle(
+    env: Any,
+    pts: list[dict[str, Any]],
+    *,
+    minutes: int,
+    step_minutes: int,
+    current_sources: list[str],
+    forecast_sources: list[str],
+    timeout: float = 40.0,
+) -> dict[str, Any]:
+    """按指定数据源抓取实况 + 预报。
+
+    底座的 ``EnvDataService.weather_bundle`` 只开放了预报源参数，实况仍走
+    ``sources.yaml`` 的默认区域顺序；这里直接复用其内部 WeatherService 的
+    公开异步方法，把实况也固定为 Open-Meteo，其他字段与 weather_bundle 一致。
+    """
+    weather = getattr(env, "_weather", None)
+    gather = getattr(env, "_gather", None)
+    if weather is None or not callable(gather):
+        # 测试替身/简化门面没有内部 WeatherService 时退回原有门面接口。
+        return env.weather_bundle(
+            pts,
+            minutes=minutes,
+            step_minutes=step_minutes,
+            forecast_sources=forecast_sources,
+        )
+    gps = [
+        env_data.GeoPoint(lat=float(p["lat"]), lon=float(p["lon"]), name=p.get("name"))
+        for p in pts
+    ]
+    coros = [
+        weather.get_current(gp, sources=current_sources or None, fill_missing=False)
+        for gp in gps
+    ] + [
+        weather.get_forecast(
+            gp,
+            minutes=int(minutes),
+            step_minutes=int(step_minutes),
+            sources=forecast_sources or None,
+        )
+        for gp in gps
+    ]
+    results = gather(coros, timeout)
+    count = len(gps)
+
+    def _split(items: list[Any]) -> tuple[list[dict[str, Any] | None], list[str | None]]:
+        data: list[dict[str, Any] | None] = []
+        errors: list[str | None] = []
+        for item in items:
+            if isinstance(item, BaseException):
+                data.append(None)
+                errors.append(type(item).__name__)
+            else:
+                model, _meta = item
+                data.append(model.model_dump(mode="json"))
+                errors.append(None)
+        return data, errors
+
+    current, current_errors = _split(results[:count])
+    forecast, forecast_errors = _split(results[count:])
+    if all(item is None for item in current) and all(item is None for item in forecast):
+        first = next((item for item in results if isinstance(item, BaseException)), None)
+        if first is not None and hasattr(env_data, "_app_error"):
+            raise env_data._app_error(first)
+        raise AppError(
+            "UPSTREAM_ERROR", 502, "上游数据源不可用", "Open-Meteo 数据获取失败，请稍后重试", retryable=True
+        )
+    return {
+        "current": current,
+        "forecast": forecast,
+        "current_errors": current_errors,
+        "forecast_errors": forecast_errors,
+    }
+
+
 def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
     """真实模式：进程内直连上游取实况 + 24h 预报（各站并发），失败抛 AppError。"""
     up = _upstream_cfg()
-    stations = get_catalog().stations()
+    stations = station_source.list_stations(ctx)
     if not stations:
-        raise AppError("MODULE_UNAVAILABLE", 503, "主数据为空", "主数据中没有任何站点")
+        raise AppError("MODULE_UNAVAILABLE", 503, "站点为空", "站点数据中没有任何站点")
     now = ctx.now_utc
     hours = _forecast_hours()
     step = int(up.get("forecast_step_minutes", 60))
-    sources = [s.strip() for s in str(up.get("forecast_sources", "open_meteo")).split(",") if s.strip()]
+    current_sources = [
+        s.strip() for s in str(up.get("current_sources", "open_meteo")).split(",") if s.strip()
+    ]
+    forecast_sources = [
+        s.strip() for s in str(up.get("forecast_sources", "open_meteo")).split(",") if s.strip()
+    ]
     pts = [{"id": st.id, "lat": st.lat_deg, "lon": st.lon_deg, "name": st.name} for st in stations]
-    bundle = env_data.get_env_service(ctx.config).weather_bundle(
-        pts, minutes=hours * 60, step_minutes=step, forecast_sources=sources
+    bundle = _open_meteo_bundle(
+        env_data.get_env_service(ctx.config),
+        pts,
+        minutes=hours * 60,
+        step_minutes=step,
+        current_sources=current_sources,
+        forecast_sources=forecast_sources,
     )
 
     warnings: list[str] = []
@@ -472,7 +555,7 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
     th = thresholds()
     raw_stations = snapshot.get("stations") or {}
     out: list[schemas.StationWeather] = []
-    for station in get_catalog().stations():
+    for station in station_source.list_stations(ctx):
         raw = raw_stations.get(station.id) or {}
         cur = raw.get("current") or {}
         fc = raw.get("forecast") or {}
@@ -511,7 +594,7 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
                 lon_deg=station.lon_deg,
                 alt_m=station.alt_m,
                 region=station.region,
-                antennas=_antenna_counts(station.id),
+                antennas=_antenna_counts(station),
                 observed_at_utc=_dt(cur.get("observed_at")),
                 precip_rate_mm_h=rain,
                 wind_gust_ms=gust,
@@ -582,15 +665,16 @@ def _alerts(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.
     sources = _source_refs(ctx, snapshot, stale=False)
     tag = "（示例）" if demo else ""
     out: list[Alert] = []
-    catalog = get_catalog()
+    stations_by_id = {st.id: st for st in station_source.list_stations(ctx)}
     for st in items:
-        antennas = catalog.antennas_of(st.station_id)
-        ka = [a for a in antennas if a.band == "ka"]
+        record = stations_by_id.get(st.station_id)
+        ka_ids = record.ka_antenna_ids if record is not None else ()
+        all_antenna_ids = record.antenna_ids if record is not None else ()
         rain_entities = [EntityRef(type="station", id=st.station_id)] + [
-            EntityRef(type="antenna", id=a.id) for a in ka[:2]
+            EntityRef(type="antenna", id=antenna_id) for antenna_id in ka_ids[:2]
         ]
         gust_entities = [EntityRef(type="station", id=st.station_id)] + [
-            EntityRef(type="antenna", id=a.id) for a in antennas[:2]
+            EntityRef(type="antenna", id=antenna_id) for antenna_id in all_antenna_ids[:2]
         ]
         deep_link = (
             f"/m/weather?station_id={st.station_id}&start_utc={to_utc_z(now)}&end_utc={to_utc_z(end)}"
@@ -790,7 +874,7 @@ def _clean_points(raw_points: list[tuple[datetime, float | None]]) -> list[Chart
 
 
 def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> ChartSpec:
-    station = _resolve_station(station_id)
+    station = _resolve_station(ctx, station_id)
     cfg = load_weather_config()
     th = thresholds()
     up = _upstream_cfg()
@@ -1131,7 +1215,7 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
         )
     else:
         summary_text = "各站点当前与预报均未达到关注阈值"
-    stations_by_id = {st.id: st for st in get_catalog().stations()}
+    stations_by_id = {st.id: st for st in station_source.list_stations(ctx)}
     raw_stations = snapshot.get("stations") or {}
     payload_items = []
     for s in ordered:
@@ -1242,7 +1326,7 @@ def _summary_from_snapshot(
         Recommendation(
             text=(
                 "数据为示例 fixture。" if demo
-                else "气象数据由后端直连上游获取（彩云 / Open-Meteo 实况字段级混合 + Open-Meteo 24h 预报）；强降水短临以实测为准，阈值须按链路预算标定。"
+                else "气象数据由后端直连 Open-Meteo 获取（实况 + 24h 预报）；强降水短临以实测为准，阈值须按链路预算标定。"
             ),
             priority="low",
             refs=[],

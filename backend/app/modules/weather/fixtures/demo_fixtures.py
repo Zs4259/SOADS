@@ -34,9 +34,18 @@ DEFAULT_DEMO = {
     "fc_rain_peak": 1.2, "fc_rain_hour": 6, "fc_gust_peak": 8.0, "fc_gust_hour": 8, "fade_peak": 1.1,
 }
 
+# 模块 B（schedule）的站点 ID 与底座示例站点 ID 的映射。
+STATION_ALIASES = {
+    "st-ksh": "ST-KSH",
+    "st-hs": "ST-HS",
+    "st-jms": "ST-JMS",
+    "st-hn": "ST-HN",
+}
+
 
 def station_profile(station_id: str) -> dict:
-    return STATION_DEMO.get(station_id, DEFAULT_DEMO)
+    key = STATION_ALIASES.get(station_id, station_id)
+    return STATION_DEMO.get(key, DEFAULT_DEMO)
 
 
 def _curve(base: float, peak: float, peak_hour: int, hour: int, span: int = 6) -> float:

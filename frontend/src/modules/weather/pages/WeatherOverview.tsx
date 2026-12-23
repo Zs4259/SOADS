@@ -114,7 +114,7 @@ export default function WeatherOverview() {
     <div style={{ display: "grid", gap: 16 }}>
       <PageHeader
         title="气象态势监测"
-        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（后端直连上游：彩云 / Open-Meteo；雷达 RainViewer）"
+        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（站点来自调度中心；实况/预报来自 Open-Meteo；雷达 RainViewer）"
         asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
           <Select

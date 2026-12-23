@@ -1,4 +1,5 @@
-# 气象态势模块私有配置（真实数据：SOADS 后端进程内直连上游——彩云 / Open-Meteo，不依赖外部 8101 服务）
+# 气象态势模块私有配置（真实数据：SOADS 后端进程内直连 Open-Meteo，不依赖外部 8101 服务）
+# 站点与天线优先只读模块 B（schedule）运行时数据 <data_dir>/schedule/resources.json，缺失时回退底座主数据
 # 阈值为工程初值（rain_fade watch 2.5 / warning 10 / severe 25 mm/h；
 # antenna_wind watch 10 / warning 17 / severe 25 m/s），非最终运控标准，须按链路预算与天线规程标定后调整。
 weather:
@@ -8,7 +9,8 @@ weather:
     cache_ttl_s: 300        # 结果缓存（秒）
     stale_after_s: 1800     # 超过该时长标记为陈旧
     forecast_step_minutes: 60
-    forecast_sources: "open_meteo"   # 预报阵风仅 Open-Meteo 提供
+    current_sources: "open_meteo"    # 实况固定使用 Open-Meteo
+    forecast_sources: "open_meteo"   # 24h 预报固定使用 Open-Meteo
     rain_fade_minutes: 360      # 短临雨衰预报最长 6 h
     rain_fade_elevation_deg: 30.0
     rain_fade_frequencies: "20,30"

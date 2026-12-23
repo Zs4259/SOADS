@@ -4,13 +4,13 @@
 |---|---|
 | 模块 ID | `weather` |
 | 负责人 | A |
-| 状态 | 真实数据版本（后端进程内直连上游：彩云 / Open-Meteo 实况与 24h 预报、短临 Ka 雨衰、RainViewer 雷达；不依赖外部 8101 服务）；`demo_mode` 仍可用确定性 fixture 离线演示 |
+| 状态 | 真实数据版本（站点/天线取自模块 B 运行时数据；实况与 24h 预报统一 Open-Meteo；短临 Ka 雨衰、RainViewer 雷达；不依赖外部 8101 服务）；`demo_mode` 仍可用确定性 fixture 离线演示 |
 | 后端目录 | `backend/app/modules/weather/` |
 | 前端目录 | `frontend/src/modules/weather/` |
 | 入口 URL | `/m/weather`（支持 `station_id`、`start_utc`、`end_utc` 深链接） |
 | API 前缀 | `/api/v1/weather` |
 | 配置文件 | `config/modules/weather.yaml` |
-| 主数据 | `config/catalog/stations.yaml`（KSH 喀什 / HS 海事 / JMS 佳木斯 / HN 海南）、`antennas.yaml` |
+| 站点/天线来源 | 优先只读模块 B 的运行时 `backend/var/schedule/resources.json`（站点、天线、频段能力随 B 页面维护实时更新）；文件不可用时回退 `config/catalog/{stations,antennas}.yaml` |
 
 ## 接口清单
 
@@ -27,22 +27,22 @@
 
 ## 输入数据与来源
 
-所有上游均由 **SOADS 后端进程内直连**：`app/core/env_data.py` 复用内嵌的 ENV Gateway 核心适配器（`app/vendor/envsvc`，彩云/和风/Open-Meteo/SWPC/DONKI 适配器 + 路由缓存逻辑），**不再依赖外部 8101 服务**。密钥从仓库根 `.env` 读取（`CAIYUN_TOKEN`、`QWEATHER_KEY`、`QWEATHER_HOST`、`DONKI_API_KEY`；不填则彩云/和风自动跳过，回退 Open-Meteo）。实际运行状态（缓存/额度/调用记录）落在 `<data_dir>/envsvc/envsvc.db`（`backend/var/envsvc/`，gitignored）。
+所有上游均由 **SOADS 后端进程内直连**：`app/core/env_data.py` 复用内嵌的 ENV Gateway 核心适配器（`app/vendor/envsvc`，Open-Meteo 等适配器 + 路由缓存逻辑），**不再依赖外部 8101 服务**，也不再使用彩云/和风实况。实际运行状态（缓存/额度/调用记录）落在 `<data_dir>/envsvc/envsvc.db`（`backend/var/envsvc/`，gitignored）。
 
 | 用途 | 上游 | 说明 |
 |---|---|---|
-| 实况 | 彩云公开 API（需 `CAIYUN_TOKEN`）+ Open-Meteo（免密钥） | 国内 4 站在 `cn_bbox` 内：彩云雷达实况为主源，阵风/0°C 层由 Open-Meteo 字段级补齐（`field_sources` 记录来源）；无彩云 key 时全字段 Open-Meteo。envsvc 缓存 600s |
-| 24h 预报 | Open-Meteo（逐小时，含阵风/0°C 层） | 步长 60 min，窗口 24h（`forecast_hours`）；envsvc 缓存 1800s |
+| 实况 | Open-Meteo（免密钥） | 固定 `current_sources=open_meteo`，降雨率/阵风/0°C 层均来自 Open-Meteo 实况；envsvc 缓存 600s |
+| 24h 预报 | Open-Meteo（逐小时，含阵风/0°C 层） | 固定 `forecast_sources=open_meteo`；步长 60 min，窗口 24h（`forecast_hours`）；envsvc 缓存 1800s |
 | 短临 Ka 雨衰 | 进程内 ITU-R P.838/P.618 简化模型（`envsvc/services/rain_attenuation.py`） | 基于 Open-Meteo 逐小时降水与 0°C 层，30 GHz 单程斜路径 dB，最长 6h；上游 `warnings`（如“雨顶不高于站址，雨衰按 0 处理”）追加到图表副标题 |
 | 雷达/底图 | RainViewer `https://api.rainviewer.com/public/weather-maps.json` + `https://tilecache.rainviewer.com{path}/256/{z}/{x}/{y}/4/1_1.png`、Esri Dark Gray 底图 | 后端代理：帧列表缓存 300s、瓦片 LRU 缓存、主机白名单 + `path` 正则 `^/v2/radar/[0-9a-f]+$`；前端不直连外网 |
-| 主数据 | `config/catalog/{stations,antennas}.yaml` | 站点坐标/海拔/天线数量（Ka、S）均从主数据读取，不硬编码 |
+| 站点/天线 | 模块 B 的 `<data_dir>/schedule/resources.json`（只读） | 站点 ID/名称/经纬度/海拔，以及各站 Ka、S、物理天线数量取自 B 的站点与天线配置；B 文件缺失时回退 `config/catalog`，不硬编码站点列表 |
 
 缓存与降级：模块结果缓存 `cache_ttl_s=300` 并落盘 `<data_dir>/weather/last_snapshot.json`；前端 60s 刷新命中后端缓存，实际对上游约 5 分钟 1 轮（4 站并发），彩云/和风额度由 envsvc 每日预算保护。上游失败且存在缓存/已落盘结果时返回上次结果并标记 `stale=true`，否则 502/504 ProblemDetails。本机系统代理会把 `127.0.0.1` 也转发，模块内直连客户端的 `httpx.Client(trust_env=False)` 避开该问题（外部适配器由 envsvc `JsonHttpClient` 直连）。
 
 ## 算法与假设
 
 - **无自研预报算法**：降雨率、阵风、雨衰均由进程内上游适配器与 ITU-R 模型计算；本模块只做取数、缓存、阈值分级、告警/摘要/图表映射。
-- 站点风险级别 = 实况与 24h 预报峰值中较严重者：`rain_severity(降雨率 mm/h)` 与 `gust_severity(阵风 m/s)` 取最大（阈值见下表）。
+- 站点风险级别 = 实况与 24h 预报峰值中较严重者：`rain_severity(降雨率 mm/h)` 与 `gust_severity(阵风 m/s)` 取最大（阈值见下表）；站点与天线来自模块 B（`station_id` 形如 `st-hn`，兼容旧 `/m/weather?station_id=ST-HN` 形式的等码别名查询）。
 - 预报峰值取 24h 逐小时预报点中的最大值及其 UTC 时刻。
 - Ka 雨衰曲线取 30 GHz 波段的 `attenuation_db`；0°C 层 / 雨顶高度来自网关（Open-Meteo），缺失时由网关给出 warning。
 - 雷达仅作态势可视化参考（RainViewer 10 分钟一帧、约 2h 历史），**不是 mm/h 真值**；数据署名 “Weather data by RainViewer”，底图 © Esri。
