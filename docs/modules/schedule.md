@@ -20,6 +20,7 @@
 - B 前端请求路径由 `bridge.js` 统一重写：`/api/v1/xxx` → `/api/v1/schedule/xxx`（已经是 `/api/v1/schedule` 的保持不变）；静态资源改为 `/api/v1/schedule/static/...`。
 - 历史计划库默认使用 SQLite，不依赖 MySQL；运行时数据（资源、卫星与建链、气象缓存、历史计划）首次启动时从 `bmodule/data/` 播种到 `backend/var/schedule/`（已由底座 `.gitignore` 忽略），之后由页面写入运行时目录，模块文件夹保持干净，便于随 Git 更新。
 - 页面在 SOADS 外壳中通过 iframe 嵌入；嵌入模式下模块 B 自己的左侧栏改为顶部横向页签（保留六个页面），顶部栏压暗以衔接底座的深色外壳。
+- 嵌入模式全部页面使用与底座一致的深色主题（`bmodule/frontend/embed.css` 覆盖模块 B 的浅色样式与弹窗、表格、表单、甘特图等组件）；直接打开 `/api/v1/schedule/` 时仍保留模块 B 原始界面。
 
 ## 页面（模块 B 全部内容）
 

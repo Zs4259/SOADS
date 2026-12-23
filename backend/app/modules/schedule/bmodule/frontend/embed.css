@@ -1,14 +1,48 @@
 /* SOADS 嵌入模式：模块 B 被 iframe 载入底座 /m/schedule 页面时生效。 */
 html.embedded {
+  /* 与 SOADS 底座一致的深色令牌 */
+  --bg: #0b1220;
+  --surface: #111a2b;
+  --surface-soft: #0d1728;
+  --ink: #e6edf7;
+  --ink-soft: #c9d5e7;
+  --muted: #96a8c1;
+  --line: #24324a;
+  --line-strong: #334966;
+  --primary: #38bdf8;
+  --primary-dark: #0ea5e9;
+  --primary-soft: rgba(56, 189, 248, 0.12);
+  --success: #22c55e;
+  --success-soft: rgba(34, 197, 94, 0.14);
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.14);
+  --danger: #f43f5e;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+  --ka: #38bdf8;
+  --ka-soft: rgba(56, 189, 248, 0.14);
+  --s: #22c55e;
+  --s-soft: rgba(34, 197, 94, 0.14);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.6);
   --embed-bg: #0b1220;
   --embed-surface: #111a2b;
   --embed-border: #24324a;
   --embed-text: #e6edf7;
   --embed-text-2: #9fb0c8;
+  color-scheme: dark;
 }
 
 html.embedded body {
   min-height: 100vh;
+  background:
+    radial-gradient(circle at 80% 0%, rgba(56, 189, 248, 0.06), transparent 32%),
+    var(--bg);
+  color: var(--ink);
+}
+
+html.embedded body.situation-mode {
+  background: #030712;
 }
 
 html.embedded .app-shell {
@@ -141,4 +175,730 @@ html.embedded .detail-inner {
 
 html.embedded .utc-clock {
   display: none;
+}
+
+/* ---------- 深色主题：通用元素 ---------- */
+html.embedded code {
+  background: #17233a;
+  color: #cbd6e6;
+}
+
+html.embedded body :is(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='button']):not([type='submit']),
+  select,
+  textarea
+) {
+  border-color: var(--line);
+  background-color: var(--surface-soft);
+  color: var(--ink);
+  color-scheme: dark;
+}
+
+html.embedded input::placeholder,
+html.embedded textarea::placeholder {
+  color: #7c8da6;
+}
+
+html.embedded select option {
+  background: #111a2b;
+  color: var(--ink);
+}
+
+html.embedded .field small,
+html.embedded .field-label,
+html.embedded .switch-row,
+html.embedded .sub-heading h5,
+html.embedded .station-code,
+html.embedded .station-card-stats,
+html.embedded .text-btn,
+html.embedded .station-choice,
+html.embedded .task-satellite-line,
+html.embedded .task-satellite-line small,
+html.embedded .summary-note,
+html.embedded .page-footer {
+  color: var(--muted);
+}
+
+html.embedded .field label,
+html.embedded .capability-note,
+html.embedded .capability-lines,
+html.embedded .details-section > summary span,
+html.embedded .task-window {
+  color: var(--ink-soft);
+}
+
+html.embedded .capability-note {
+  border-color: rgba(56, 189, 248, 0.25);
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.1), rgba(17, 26, 43, 0.6));
+}
+
+html.embedded .capability-note strong,
+html.embedded .capability-mark {
+  color: #7dd3fc;
+}
+
+html.embedded .capability-mark {
+  background: rgba(56, 189, 248, 0.16);
+}
+
+html.embedded .summary-icon {
+  background: color-mix(in srgb, var(--accent, #94a3b8) 18%, transparent);
+}
+
+html.embedded .btn-primary {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  color: #06121f;
+  box-shadow: 0 8px 18px rgba(14, 165, 233, 0.22);
+}
+
+html.embedded .btn-primary:hover {
+  background: #0ea5e9;
+  border-color: #0ea5e9;
+}
+
+html.embedded .icon-btn,
+html.embedded .modal-close {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+html.embedded .icon-btn:hover,
+html.embedded .modal-close:hover {
+  border-color: var(--line-strong);
+  background: #17233a;
+  color: var(--ink);
+}
+
+html.embedded .icon-text-btn {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+html.embedded .icon-text-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--primary);
+}
+
+html.embedded .icon-text-btn.danger:hover {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+html.embedded .text-btn:hover {
+  color: var(--primary);
+}
+
+/* 卡片、面板与列表 */
+html.embedded .station-card {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .station-card:hover,
+html.embedded .station-card.selected {
+  border-color: var(--line-strong);
+  background: #17233a;
+}
+
+html.embedded .station-card.selected {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+html.embedded .station-card-actions,
+html.embedded .satellite-card-foot {
+  border-top-color: var(--line);
+}
+
+html.embedded .all-satellite-card {
+  background: linear-gradient(120deg, #17233a, #111a2b);
+}
+
+html.embedded .satellite-card-foot .text-btn {
+  color: #7dd3fc;
+}
+
+html.embedded .chip {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+}
+
+html.embedded .tag {
+  background: #17233a;
+  color: var(--ink-soft);
+}
+
+html.embedded .station-notes {
+  border-left-color: var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+}
+
+html.embedded .info-item,
+html.embedded .details-section,
+html.embedded .modal-footer,
+html.embedded .station-choice-grid,
+html.embedded .dynamic-row,
+html.embedded .band-mode-content {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .dynamic-row input,
+html.embedded .dynamic-row select {
+  border-color: var(--line);
+  background: #17233a;
+  color: var(--ink);
+}
+
+html.embedded .row-remove {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+
+html.embedded .row-remove:hover {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.12);
+  color: #fda4af;
+}
+
+html.embedded .empty-mark,
+html.embedded .empty-inline {
+  border-color: var(--line-strong);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+html.embedded .switch {
+  background: #334966;
+}
+
+html.embedded .switch::after {
+  background: #e6edf7;
+}
+
+html.embedded .band-mode-content {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .band-mode-card:hover .band-mode-content {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+html.embedded .band-mode-card input:checked + .band-mode-content {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: #17233a;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.1);
+}
+
+html.embedded .inline-note {
+  border-color: rgba(129, 140, 248, 0.35);
+  background: rgba(129, 140, 248, 0.12);
+  color: #c7d2fe;
+}
+
+html.embedded .inline-note-mark {
+  background: rgba(129, 140, 248, 0.24);
+  color: #c7d2fe;
+}
+
+html.embedded .details-section > summary::after,
+html.embedded .details-section > summary small,
+html.embedded .sub-heading small {
+  color: var(--muted);
+}
+
+html.embedded .dynamic-list:empty::after {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+html.embedded .row-outages {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: var(--warning-soft);
+  color: #fdba74;
+}
+
+html.embedded .form-error {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--danger-soft);
+  color: #fda4af;
+}
+
+html.embedded .task-error-note {
+  color: #fdba74;
+}
+
+html.embedded .toast {
+  border-color: var(--line);
+  background: #17233a;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+}
+
+html.embedded .toast.error {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.12);
+  color: #fda4af;
+}
+
+html.embedded .toast.success {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+}
+
+/* 徽标与状态色 */
+html.embedded .badge-success,
+html.embedded .badge-s {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: var(--success-soft);
+  color: #86efac;
+}
+
+html.embedded .badge-danger {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--danger-soft);
+  color: #fda4af;
+}
+
+html.embedded .badge-muted,
+html.embedded .badge-p3 {
+  border-color: rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.12);
+  color: #b6c4d9;
+}
+
+html.embedded .badge-ka,
+html.embedded .badge-p2 {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: var(--ka-soft);
+  color: #7dd3fc;
+}
+
+html.embedded .badge-dual {
+  border-color: rgba(129, 140, 248, 0.35);
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+}
+
+html.embedded .badge-warning,
+html.embedded .badge-p1 {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: var(--warning-soft);
+  color: #fdba74;
+}
+
+/* 表格 */
+html.embedded .data-table td,
+html.embedded .sheet tr + tr td,
+html.embedded .satellite-demand-table th,
+html.embedded .satellite-demand-table td {
+  border-color: var(--line);
+}
+
+html.embedded .data-table tbody tr:hover,
+html.embedded .sheet tr:hover,
+html.embedded .satellite-demand-table tbody tr:hover {
+  background: #17233a;
+}
+
+html.embedded .data-table th,
+html.embedded .sheet th {
+  color: var(--muted);
+}
+
+html.embedded .table-wrap,
+html.embedded .sheet-tabs,
+html.embedded .event-queue-box,
+html.embedded .history-summary,
+html.embedded .history-plans,
+html.embedded .history-plan-row {
+  border-color: var(--line);
+}
+
+html.embedded .sheet-tabs button {
+  color: var(--muted);
+}
+
+html.embedded .sheet-tabs button[aria-pressed='true'] {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
+html.embedded .sheet .text-btn,
+html.embedded .board-head .text-btn {
+  color: var(--primary);
+}
+
+/* 表单、下拉、分段控件 */
+html.embedded .field input[readonly],
+html.embedded .unit-input-readonly input,
+html.embedded .control :disabled,
+html.embedded .param-field :disabled {
+  background: #0b1220;
+  color: var(--muted);
+}
+
+html.embedded .field input:focus,
+html.embedded .field select:focus,
+html.embedded .field textarea:focus,
+html.embedded .control :is(input, select, textarea):focus,
+html.embedded .param-field input:focus,
+html.embedded .param-field select:focus,
+html.embedded .dynamic-row input:focus,
+html.embedded .dynamic-row select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
+html.embedded .control,
+html.embedded .method-param-group,
+html.embedded .segmented button,
+html.embedded .filter-note {
+  color: var(--muted);
+}
+
+html.embedded .segmented {
+  background: var(--surface-soft);
+}
+
+html.embedded .segmented button[aria-pressed='true'] {
+  background: #17233a;
+  color: var(--primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+html.embedded .workbench .btn:disabled {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: #6f819b;
+}
+
+html.embedded .workbench .btn-primary:disabled {
+  border-color: rgba(56, 189, 248, 0.25);
+  background: rgba(56, 189, 248, 0.18);
+  color: #8fb9d6;
+}
+
+/* 甘特图与时间轴 */
+html.embedded .axis,
+html.embedded .track-row {
+  border-top-color: var(--line);
+}
+
+html.embedded .station-start {
+  border-top-color: var(--line);
+}
+
+html.embedded .track-label {
+  border-right-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .track-label .ico {
+  color: var(--muted);
+}
+
+html.embedded .track {
+  background: linear-gradient(to left, var(--line) 1px, transparent 1px) 0 0 /
+    calc(100% / var(--divisions)) 100%;
+}
+
+html.embedded .track-row:hover .track {
+  background-color: #0f1b30;
+}
+
+html.embedded .device-row .track-label:hover,
+html.embedded .device-row .track-label[aria-pressed='true'] {
+  background: #17233a;
+}
+
+html.embedded .outage-key,
+html.embedded .track.inactive {
+  background-color: #334155;
+}
+
+html.embedded .switch-tag {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: var(--warning-soft);
+  color: #fdba74;
+}
+
+html.embedded .multisite-tag {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: var(--ka-soft);
+  color: #7dd3fc;
+}
+
+html.embedded .band-kas {
+  background: rgba(167, 139, 250, 0.16);
+  color: #c4b5fd;
+}
+
+html.embedded .station-arrow {
+  color: var(--muted);
+}
+
+html.embedded .blank .ico {
+  color: var(--muted);
+}
+
+html.embedded .filter-note .ico,
+html.embedded .board-foot .ico {
+  color: #7dd3fc;
+}
+
+html.embedded .track .bar:hover,
+html.embedded .bar[aria-pressed='true'] {
+  outline-color: rgba(56, 189, 248, 0.55);
+}
+
+/* 卫星需求、高级参数、天气、高度曲线 */
+html.embedded .planning-note,
+html.embedded .coverage-sparkline,
+html.embedded .advanced-params,
+html.embedded .window-elevation-chart,
+html.embedded #weather-panel,
+html.embedded .history-family,
+html.embedded .history-family-head,
+html.embedded .event-queue-item,
+html.embedded .sim-status,
+html.embedded .history-result {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .planning-note {
+  color: var(--muted);
+}
+
+html.embedded .satellite-demand-table th,
+html.embedded #weather-hours th,
+html.embedded .wx-dialog .sheet th {
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+html.embedded #weather-panel .btn {
+  background: var(--surface);
+}
+
+html.embedded #weather-coverage {
+  color: #7dd3fc;
+}
+
+html.embedded #weather-panel.incomplete #weather-coverage,
+html.embedded .wx-warn,
+html.embedded #mode-description.stale {
+  color: #fdba74;
+}
+
+html.embedded .wx-stow,
+html.embedded .wx-hold {
+  background: repeating-linear-gradient(135deg, #b45309 0 3px, #4a2a16 3px 6px);
+}
+
+html.embedded .wx-wind_missing {
+  background: radial-gradient(#3d739d 1.2px, transparent 1.3px) 0 0 / 5px 5px #0d1728;
+}
+
+html.embedded .wx-rain_missing {
+  background: repeating-linear-gradient(135deg, #957db6 0 3px, #2b2438 3px 6px);
+}
+
+html.embedded .window-elevation-chart .el-grid {
+  stroke: var(--line);
+}
+
+html.embedded .window-elevation-chart .el-axis {
+  fill: var(--muted);
+}
+
+/* 历史计划与动态重排 */
+html.embedded .history-readonly-banner {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: rgba(251, 146, 60, 0.12);
+  color: #fdba74;
+}
+
+html.embedded .history-readonly-banner strong {
+  color: #fcd34d;
+}
+
+html.embedded .history-readonly-banner .text-btn {
+  color: #fdba74;
+}
+
+html.embedded .history-filters label,
+html.embedded .history-summary,
+html.embedded .history-columns,
+html.embedded .history-family-head .history-family-meta,
+html.embedded .history-family-toggle,
+html.embedded .history-plan-row .history-plan-meta,
+html.embedded .history-plan-row .history-badge,
+html.embedded .history-empty,
+html.embedded .history-footer #history-selected-text {
+  color: var(--muted);
+}
+
+html.embedded .history-family {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .history-family-head {
+  background: #17233a;
+}
+
+html.embedded .history-plans {
+  border-color: var(--line);
+}
+
+html.embedded .history-plan-row {
+  border-color: var(--line);
+}
+
+html.embedded .history-plan-row:hover {
+  background: #17233a;
+}
+
+html.embedded .history-plan-row.selected {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+html.embedded .history-plan-row .history-version {
+  color: #7dd3fc;
+}
+
+html.embedded .history-plan-row .history-badge {
+  border-color: var(--line);
+  background: #17233a;
+  color: var(--muted);
+}
+
+html.embedded .history-plan-row .history-badge.weather {
+  border-color: rgba(129, 140, 248, 0.35);
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+}
+
+html.embedded .history-plan-row .history-badge.failed {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--danger-soft);
+  color: #fda4af;
+}
+
+html.embedded .sim-status {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+
+html.embedded .sim-status.running {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: var(--ka-soft);
+  color: #7dd3fc;
+}
+
+html.embedded .sim-status.done {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: var(--success-soft);
+  color: #86efac;
+}
+
+html.embedded .sim-status.interrupted {
+  border-color: rgba(251, 146, 60, 0.35);
+  background: var(--warning-soft);
+  color: #fdba74;
+}
+
+html.embedded .sim-status.replanned {
+  border-color: rgba(129, 140, 248, 0.35);
+  background: rgba(129, 140, 248, 0.16);
+  color: #c7d2fe;
+}
+
+html.embedded .sim-status.failed {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: var(--danger-soft);
+  color: #fda4af;
+}
+
+html.embedded .event-queue-box {
+  border-top-color: var(--line);
+}
+
+html.embedded .event-queue-head,
+html.embedded .event-queue-item small,
+html.embedded .event-queue-empty {
+  color: var(--muted);
+}
+
+html.embedded .event-queue-head strong,
+html.embedded .event-queue-item strong {
+  color: var(--ink);
+}
+
+html.embedded .event-queue-item {
+  border-color: var(--line);
+  background: var(--surface-soft);
+}
+
+html.embedded .event-auto-hint {
+  border-color: rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+}
+
+html.embedded .history-result {
+  border-color: rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.08);
+  color: var(--ink-soft);
+}
+
+html.embedded .track .actual-time-cursor {
+  border-left-color: #fbbf24;
+  filter: drop-shadow(0 0 1px #000);
+}
+
+html.embedded .modal {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+html.embedded .modal::backdrop {
+  background: rgba(3, 7, 18, 0.72);
+}
+
+html.embedded body.situation-mode .topbar {
+  background: rgba(5, 10, 22, 0.92);
+}
+
+/* 深色滚动条与页面底色 */
+html.embedded {
+  background: var(--bg);
+  scrollbar-color: #334966 #0d1728;
+}
+
+html.embedded ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html.embedded ::-webkit-scrollbar-track {
+  background: #0d1728;
+}
+
+html.embedded ::-webkit-scrollbar-thumb {
+  border: 2px solid #0d1728;
+  border-radius: 6px;
+  background: #334966;
 }
