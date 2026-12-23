@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from ortools.sat.python import cp_model
 
 from .coverage_intervals import DailyIntervals
+from .replan_intervals import ReplanIntervals
 from .coverage_seed import interval_seed
 from .link_quality import (
     elevation_quality,
@@ -717,14 +718,13 @@ class CoverageModel:
         self.deadline = None
         self.solve_calls = 0
         self._max_rate_units = max((round(v.rate_mbps * STEP_S / 8) for v in prepared.options.values()), default=1)
-        # A fixed-receiver contact is mandatory only when acquiring a
-        # replacement leg needs downtime. Preserve the general solver for
-        # seamless handovers, partial days and frozen prefixes.
-        if (hours in (24, 48, 72) and len(prepared.minute_day) == hours * 60
-                and len(prepared.days) * 24 == hours
-                and all(prepared.day_minutes[day] == 1440 for day in prepared.days)
-                and not (self.initial_state or self.locked_assignments or self.skip_coverage_phase
-                         or self.daily_requirements or self.high_elevation_requirements)
+        full_days = (hours in (24, 48, 72) and len(prepared.minute_day) == hours * 60
+                     and len(prepared.days) * 24 == hours
+                     and all(prepared.day_minutes[day] == 1440 for day in prepared.days)
+                     and not (self.initial_state or self.locked_assignments
+                              or self.daily_requirements or self.high_elevation_requirements))
+        replan = ReplanIntervals.supports(self, MIN_DAILY_CONTACT_S)
+        if ((full_days or replan) and not self.skip_coverage_phase
                 and all(s.link_setup_s + s.link_teardown_s > 0 for s in prepared.satellites)
                 and all(_max_guard(a) * STEP_S + max(s.link_setup_s for s in prepared.satellites)
                         + max(s.link_teardown_s for s in prepared.satellites) < MIN_DAILY_CONTACT_S
@@ -732,8 +732,9 @@ class CoverageModel:
             # The compact solver shares the user budget across the whole
             # horizon. Only the generic minute model needs time scaling.
             self.max_solver_seconds = min(self.max_solver_seconds, self.baseline_max_solver_seconds)
-            self.intervals = DailyIntervals(self, STEP_S, MIN_DAILY_CONTACT_S, _switch_seconds,
-                                            link_priority_band_weights, _max_guard)
+            formulation = ReplanIntervals if replan else DailyIntervals
+            self.intervals = formulation(self, STEP_S, MIN_DAILY_CONTACT_S, _switch_seconds,
+                                         link_priority_band_weights, _max_guard)
         else:
             self._build()
 
@@ -1340,7 +1341,7 @@ class CoverageModel:
                                        "value": duration, "upper_bound_s": bound}
                 return True
         primary_started = monotonic()
-        multi_day = self.intervals is not None and self.hours > 24
+        multi_day = self.intervals is not None and self.hours > 24 and not self.initial_state
         reused = False
         repaired = None
         if multi_day:
@@ -2712,7 +2713,8 @@ class CoverageModel:
                 "status": status,
                 "phases": phases,
                 "max_time_s": self.max_solver_seconds,
-                "formulation": "daily_interval" if self.intervals else "minute",
+                "formulation": ("replan_interval" if isinstance(self.intervals, ReplanIntervals)
+                                else "daily_interval" if self.intervals else "minute"),
                 "variables": len(self.model.proto.variables),
                 "constraints": len(self.model.proto.constraints),
                 "search_calls": self.solve_calls,
@@ -2811,6 +2813,7 @@ def solve_link_coverage(
     # first lexicographic stage at the same wall-clock limit as a one-day plan.
     horizon_scale = max(1.0, float(hours) / 24.0)
     effective_solver_seconds = min(120.0, float(max_solver_seconds) * horizon_scale)
+    prep_started = monotonic()
     prepared = prepared or prepare_links(
         scene,
         planning_state=planning_state,
@@ -2837,6 +2840,7 @@ def solve_link_coverage(
             "metrics": {"total_coverage_s": 0},
             "solver": {"status": "NO_OPPORTUNITY", "phases": []},
         }
+    build_started = monotonic()
     model = CoverageModel(
         prepared,
         start=parse_utc(start_utc),
@@ -2871,4 +2875,12 @@ def solve_link_coverage(
         skip_coverage_phase=skip_coverage_phase,
     )
     model.duration_cache = duration_cache
-    return model.solve()
+    solve_started = monotonic()
+    plan = model.solve()
+    if initial_state:
+        plan["solver"]["replan_timings_s"] = {
+            "links": round(build_started - prep_started, 3),
+            "model": round(solve_started - build_started, 3),
+            "solve_and_extract": round(monotonic() - solve_started, 3),
+        }
+    return plan

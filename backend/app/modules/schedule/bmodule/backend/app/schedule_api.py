@@ -110,7 +110,7 @@ class ScheduleSolveRequest(BaseModel):
 @router.get("/coverage-rules", summary="日计划连续建链规则")
 def coverage_rules() -> dict:
     return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
-            "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
+            "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
 
 
 @router.get("/weather", summary="查看调度时段内的有效气象缓存")

@@ -17,6 +17,7 @@ class ReplanRequest(BaseModel):
     event: ReplanEvent
     freeze_before_utc: str | None = None
     expand_scope: bool = False
+    compact_response: bool = False
     scope: Literal["local", "conflict", "all"] = "local"
 
     @field_validator("freeze_before_utc")
@@ -44,6 +45,8 @@ def execute_replan_endpoint(payload: ReplanRequest, request: Request) -> dict:
                 freeze_before_utc=payload.freeze_before_utc,
                 expand_scope=payload.expand_scope,
                 scope=payload.scope,
+                cache_state=request.app.state,
+                compact_response=payload.compact_response,
             )
         else:
             if payload.event.kind == "demand":

@@ -250,7 +250,7 @@ class PlanHistoryStore:
     ) -> dict[str, Any]:
         with self.lock, self._connect() as connection:
             parent = connection.execute(
-                "SELECT * FROM plan_history WHERE id = ?",
+                "SELECT family_id FROM plan_history WHERE id = ?",
                 (parent_plan_id,),
             ).fetchone()
             if parent is None:
@@ -299,8 +299,31 @@ class PlanHistoryStore:
                 "SELECT * FROM plan_families ORDER BY created_at_utc DESC"
             ).fetchall()
             rows = connection.execute(
-                "SELECT * FROM plan_history ORDER BY family_id, version"
+                "SELECT id, family_id, version, name, created_at_utc, plan_type, parent_plan_id, "
+                "start_utc, end_utc, mode, optimizer, weather_applied "
+                "FROM plan_history ORDER BY family_id, version"
             ).fetchall()
+            # Version contents are immutable. Reload labels and lineage every
+            # time, and retain only the small summaries of surviving versions.
+            previous = getattr(self, "_summaries", {})
+            summaries = {r["id"]: previous[r["id"]] for r in rows if r["id"] in previous}
+            missing = [r["id"] for r in rows if r["id"] not in summaries]
+            for offset in range(0, len(missing), 32):
+                ids = missing[offset:offset + 32]
+                placeholders = ",".join("?" for _ in ids)
+                items = connection.execute(
+                    "SELECT id, CASE WHEN JSON_VALID(result_json) THEN "
+                    "JSON_EXTRACT(result_json, '$.model', '$.metrics') END AS summary "
+                    f"FROM plan_history WHERE id IN ({placeholders})", tuple(ids)
+                ).fetchall()
+                for item in items:
+                    fields = _parse(item["summary"]) or []
+                    # MySQL omits missing paths, SQLite returns null for them.
+                    # Legacy task plans can have metrics without a model.
+                    model = next((x for x in fields if isinstance(x, str)), None)
+                    metrics = next((x for x in fields if isinstance(x, dict)), {})
+                    summaries[item["id"]] = model, metrics
+            self._summaries = summaries
         children = {
             row["parent_plan_id"]
             for row in rows
@@ -311,9 +334,9 @@ class PlanHistoryStore:
         date_to = (date_to or "").strip()[:10]
         grouped: dict[str, list[dict[str, Any]]] = {}
         for row in rows:
-            plan_json = _parse(row["result_json"]) or {}
-            metrics = plan_json.get("metrics") or {}
-            plan_model = plan_json.get("model") or "legacy_task"
+            plan_model, metrics = summaries.get(row["id"], (None, None))
+            metrics = metrics or {}
+            plan_model = plan_model or "legacy_task"
             start = row["start_utc"] or ""
             date = _beijing_date(start)
             haystack = " ".join(
@@ -406,6 +429,7 @@ class PlanHistoryStore:
                 ).fetchone()
         if row is None:
             raise PlanHistoryNotFoundError("历史计划不存在")
+        plan = _parse(row["result_json"])
         return {
             "id": row["id"],
             "family_id": row["family_id"],
@@ -419,11 +443,11 @@ class PlanHistoryStore:
             "end_utc": row["end_utc"],
             "mode": row["mode"],
             "optimizer": row["optimizer"],
-            "model": (_parse(row["result_json"]) or {}).get("model") or "legacy_task",
+            "model": (plan or {}).get("model") or "legacy_task",
             "weather_applied": bool(row["weather_applied"]),
             "weights": _parse(row["weights_json"]),
             "epsilon": row["epsilon"],
-            "plan": _parse(row["result_json"]),
+            "plan": plan,
             "resource_snapshot": _parse(row["resource_snapshot_json"]),
             "task_snapshot": _parse(row["task_snapshot_json"]) or [],
             "tle_snapshot": _parse(row["tle_snapshot_json"]) or [],

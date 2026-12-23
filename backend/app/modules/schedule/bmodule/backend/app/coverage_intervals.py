@@ -18,6 +18,8 @@ class DailyIntervals:
         self.switch_seconds = switch_seconds
         self.band_weights = band_weights
         self.windows = {}
+        self.empty = set()
+        self.fixed = set()
         self.run_edges = {}
         self.receivers = {}
         self.dishes = defaultdict(dict)
@@ -51,7 +53,7 @@ class DailyIntervals:
             model.add_no_overlap(intervals)
         for before, after in zip(days, days[1:]):
             self._midnight(owner, before, after)
-        owner.start_expr = len(self.windows) - sum(self.continuations)
+        owner.start_expr = len(self.windows) - len(self.empty) - sum(self.continuations)
         owner.antenna_assignment_expr = 3 * owner.start_expr
 
     def _duration_key(self, owner):
@@ -156,16 +158,19 @@ class DailyIntervals:
             owner._set_hint(check)
             return check
 
-    def _contact(self, owner, sat, day, floor, available, resources):
+    def _contact(self, owner, sat, day, floor, available, resources, *, continuing=False):
         p, model, step = owner.prepared, owner.model, self.step
         first, stop = self.bounds[day]
         sid = sat.id
         key = sid, day
         owner.continuity_required_days.add(key)
         owner.continuity_constrained_days.add(key)
-        target = max(floor, sat.daily_min_link_s)
+        target = owner.daily_requirements.get(key, max(floor, sat.daily_min_link_s))
         owner.demand[key] = target
-        required = max(target, owner.min_link_duration_s, owner.min_station_dwell_s)
+        high = owner.high_elevation_requirements.get(key, getattr(sat, "high_elevation_min_duration_s", 0) or 0)
+        elapsed = owner.initial_state["satellites"][sid]["elapsed_s"] if continuing else 0
+        required = max(target, high, owner.min_link_duration_s - elapsed, owner.min_station_dwell_s - elapsed)
+        optional = continuing and not required
         minimum = (required + step - 1) // step
         if minimum > stop - first:
             model.add(False)
@@ -176,6 +181,15 @@ class DailyIntervals:
         length = model.new_int_var(minimum, stop - first, "n_" + label)
         model.add(end == start + length)
         self.windows[key] = (start, end)
+        present = 1
+        if continuing:
+            model.add(start == 0)
+        if optional:
+            # Already satisfied before the freeze. The same receivers may
+            # extend the contact, or it can finish right at the cutoff.
+            present = model.new_bool_var("")
+            model.add(length >= 1).only_enforce_if(present)
+            model.add(length == 0).only_enforce_if(present.Not())
         owner.coverage[key] = length * step
         owner.gap[key] = 0
         owner.coverage_expr += length * step
@@ -210,7 +224,7 @@ class DailyIntervals:
         # A fixed triple can extend at most to the second latest Ka end
         # and the latest S end at its chosen start. Bound each daily duration
         # before branching on individual receivers.
-        if len(p.days) > 1:
+        if len(p.days) > 1 and not optional:
             ranges = []
             for t in sorted({a for a, _, _ in runs}):
                 ka = sorted((b for a, b, band in runs if a <= t and band == "Ka"), reverse=True)
@@ -223,8 +237,8 @@ class DailyIntervals:
                 model.add(length <= max(b-a for a, b in ranges))
             else:
                 model.add(False)
-        model.add(sum(per_band["Ka"]) == 2)
-        model.add(sum(per_band["S"]) == 1)
+        model.add(sum(per_band["Ka"]) == 2 * present)
+        model.add(sum(per_band["S"]) == present)
         for aid, flags in per_dish.items():
             use = model.new_bool_var("")
             model.add_max_equality(use, flags)
@@ -236,7 +250,6 @@ class DailyIntervals:
                 start * step - setup, length * step + release + setup,
                 end * step + release, use, ""
             ))
-        high = getattr(sat, "high_elevation_min_duration_s", 0) or 0
         owner.high_demand[key] = high
         if high or not owner.allow_cross_station:
             sites = {}
@@ -244,7 +257,7 @@ class DailyIntervals:
                 sites[site] = model.new_bool_var("")
                 model.add_max_equality(sites[site], flags)
             if not owner.allow_cross_station:
-                model.add_exactly_one(list(sites.values()))
+                model.add(sum(sites.values()) == present)
             if high:
                 self._high_minutes(owner, sat, key, sites, high)
 
@@ -254,6 +267,8 @@ class DailyIntervals:
         p, model = owner.prepared, owner.model
         for sat in p.satellites:
             a, b = (sat.id, before), (sat.id, after)
+            if a in self.empty or b in self.empty:
+                continue
             gap = self.windows[b][0] - self.windows[a][1]
             joined = model.new_bool_var("")
             self.continuations.append(joined)
@@ -410,9 +425,11 @@ class DailyIntervals:
         for _ in range(owner.epsilon_slack):
             best = None
             for key, (a, b) in edges.items():
-                if b - a <= minimum[key]:
+                if key in self.fixed or b - a <= minimum[key]:
                     continue
                 for side, t in enumerate((a, b-1)):
+                    if side == 0 and a == 0 and key[0] in owner.initial_state.get("active_satellites", []):
+                        continue
                     q, high = samples[key, t]
                     if high <= high_left[key] and q * count < total and (best is None or q < best[0]):
                         best = q, high, key, side

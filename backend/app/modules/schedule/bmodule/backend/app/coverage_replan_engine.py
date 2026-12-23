@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from time import monotonic
 from collections import defaultdict
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -11,12 +12,11 @@ from zoneinfo import ZoneInfo
 from .link_coverage_engine import (
     BEIJING, MIN_DAILY_CONTACT_S, STEP_S, solve_link_coverage, station_signature,
 )
-from .orbit_api import orbit_scene
+from .orbit_api import build_orbit_scene
 from .planning_models import PlanningPersistedData, SatelliteOut
 from .replan_engine import (
     ReplanError,
     ReplanEvent,
-    SnapshotStore,
     _apply_event,
     _event_label,
     _load_record,
@@ -932,7 +932,10 @@ def execute_coverage_replan(
     freeze_before_utc: str | None = None,
     expand_scope: bool = False,
     scope: str = "local",
+    cache_state=None,
+    compact_response: bool = False,
 ) -> dict[str, Any]:
+    started = monotonic()
     parent_plan = parent_record.get("plan") or {}
     if parent_plan.get("model") != "link_coverage":
         raise ReplanError("该计划不是每日建链覆盖模型")
@@ -1037,18 +1040,20 @@ def execute_coverage_replan(
     remaining_hours = max(1, int(math.ceil((plan_end - freeze_before).total_seconds() / 3600)))
     modified_resources = modified_resources.model_copy(update={"updated_at": _now_utc()})
     planning_solver = planning_modified.model_copy(update={"updated_at": _now_utc()})
-    scene = orbit_scene(
-        start=format_utc(freeze_before),
-        hours=remaining_hours,
-        step_s=60,
-        planning=SnapshotStore(planning_solver),
-        resources=SnapshotStore(modified_resources),
-    )
-    # The engine is hour-indexed for API convenience, but replanning must stop
-    # exactly at the parent plan end.  Truncating the orbit scene here removes
-    # the phantom minutes that used to create an extra partial day after
-    # midnight.
-    scene["end_utc"] = format_utc(plan_end)
+    # A replan needs ground tracks only. RF and weather are recomputed from
+    # this event's snapshot even on a cache hit.
+    orbit_start = monotonic()
+    scene_key = (format_utc(freeze_before), remaining_hours, STEP_S,
+                 tuple((s.id, s.tle_line1, s.tle_line2) for s in planning_solver.satellites))
+    previous, scene = getattr(cache_state, "replan_scene", (None, None))
+    if previous != scene_key:
+        scene = build_orbit_scene(scene_key[0], remaining_hours, STEP_S, planning_solver,
+                                  modified_resources, visibility_details=False)
+        if cache_state is not None:
+            cache_state.replan_scene = (scene_key, scene)
+    # The last hour can be partial. Never mutate the shared orbit table.
+    scene = {**scene, "end_utc": format_utc(plan_end)}
+    orbit_done = monotonic()
     modified_weather = None
     if parent_weather is not None:
         modified_weather = deepcopy(parent_weather)
@@ -1201,12 +1206,20 @@ def execute_coverage_replan(
         next_scope = "all"
     else:
         next_scope = None
+    final_plan["solver"]["replan_timings_s"] = {
+        **final_plan["solver"].get("replan_timings_s", {}),
+        "orbit": round(orbit_done - orbit_start, 3),
+        "before_save": round(monotonic() - started, 3),
+    }
+    final_plan["solver"]["orbit_cache_hit"] = previous == scene_key
+    resource_snapshot = modified_resources.model_dump(mode="json")
+    tle_snapshot = [sat.model_dump(mode="json") for sat in planning_solver.satellites]
     history_metadata = history_store.save_replan(
         parent_record["id"],
         final_plan,
-        modified_resources.model_dump(mode="json"),
+        resource_snapshot,
         [],
-        [sat.model_dump(mode="json") for sat in planning_solver.satellites],
+        tle_snapshot,
         modified_weather,
         name="覆盖模型动态重排",
         trigger_event=event.model_dump(mode="json"),
@@ -1214,6 +1227,17 @@ def execute_coverage_replan(
         frozen=final_plan.get("frozen"),
     )
     final_plan["history"] = history_metadata
+    # The workbench already holds the parent and receives the new plan
+    # below. Return only the additional state needed for the next event.
+    extra = {"old_plan": parent_plan}
+    if compact_response:
+        extra = {"next_parent": {
+            **history_metadata,
+            "id": history_metadata["plan_id"],
+            "resource_snapshot": resource_snapshot,
+            "tle_snapshot": tle_snapshot,
+            "task_snapshot": [],
+        }}
     return {
         "plan": final_plan,
         "history": history_metadata,
@@ -1228,5 +1252,5 @@ def execute_coverage_replan(
         "affected_satellites": sorted(direct_affected),
         "adjusted_satellites": sorted(adjustable_satellites),
         "locked_satellites": sorted(locked_assignments),
-        "old_plan": parent_plan,
+        **extra,
     }

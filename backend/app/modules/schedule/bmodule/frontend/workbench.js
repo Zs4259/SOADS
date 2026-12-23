@@ -2425,6 +2425,7 @@ async function executeReplan(scope = 'local', eventOverride = null) {
   try {
     const result = await write('/replan/execute', {
       parent_plan_id: replanParent.id,
+      compact_response: true,
       event,
       scope,
       ...(freezeBefore ? { freeze_before_utc: freezeBefore } : {}),
@@ -2447,7 +2448,9 @@ async function executeReplan(scope = 'local', eventOverride = null) {
     }
     window.SatOps.setStatus('replan', 'saved', result.history ? `已生成 V${result.history.version}` : '需扩大范围');
     if (result.history) {
-      const nextParent = await read(`/schedule/history/${encodeURIComponent(result.history.plan_id)}`).catch(() => null);
+      const nextParent = result.next_parent
+        ? { ...result.next_parent, plan: result.plan, weather_snapshot: result.plan.weather }
+        : await read(`/schedule/history/${encodeURIComponent(result.history.plan_id)}`).catch(() => null);
       if (nextParent) updateReplanParentIdentity(nextParent);
     }
   } catch (error) {
