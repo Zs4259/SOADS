@@ -92,9 +92,9 @@ export function weatherLegend(plan) {
   const selector = $('weather-target');
   if (!plan?.weather_applied) return;
   const previous = selector.value;
-  const targets = new Map([...plan.assigned, ...plan.pending, ...plan.errors]
+  const targets = new Map([...(plan.assigned || []), ...(plan.pending || []), ...(plan.errors || [])]
     .map((t) => [t.satellite_id, t.satellite_code]));
-  const limited = new Set(plan.weather.blocks.map((b) => b.satellite_id).filter(Boolean));
+  const limited = new Set((plan.weather?.blocks || []).map((b) => b.satellite_id).filter(Boolean));
   selector.replaceChildren(...Array.from(targets, ([id, code]) => new Option(code, id)));
   if (targets.has(previous)) selector.value = previous;
   else if (limited.size) selector.value = [...limited][0];

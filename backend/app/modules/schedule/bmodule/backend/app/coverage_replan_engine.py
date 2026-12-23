@@ -8,7 +8,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .link_coverage_engine import BEIJING, STEP_S, solve_link_coverage, station_signature
+from .link_coverage_engine import (
+    BEIJING, MIN_DAILY_CONTACT_S, STEP_S, solve_link_coverage, station_signature,
+)
 from .orbit_api import orbit_scene
 from .planning_models import PlanningPersistedData, SatelliteOut
 from .replan_engine import (
@@ -191,6 +193,7 @@ def _build_initial_state(
 ) -> dict[str, Any]:
     """Execution state at the freeze boundary for run and antenna continuity."""
     y_by_satellite: dict[str, set[int]] = defaultdict(set)
+    started_days = defaultdict(set)
     for segment in parent_plan.get("coverage_segments") or []:
         satellite_id = segment["satellite_id"]
         for sample in segment.get("samples") or []:
@@ -199,6 +202,7 @@ def _build_initial_state(
                 continue
             minute = int(round((at_utc - plan_start).total_seconds() / STEP_S))
             y_by_satellite[satellite_id].add(minute)
+            started_days[satellite_id].add(_day_of(at_utc))
     freeze_minute = int(round((freeze_before - plan_start).total_seconds() / STEP_S))
     run_minutes = max(1, int(math.ceil(min_link_duration_s / STEP_S)))
     active_satellites: list[str] = []
@@ -307,6 +311,8 @@ def _build_initial_state(
         }
     return {
         "at_utc": _iso(freeze_before),
+        "single_daily_contact": bool(parent_plan.get("single_daily_contact") or parent_plan.get("hours", 0) >= 24),
+        "started_days": {sid: sorted(days) for sid, days in started_days.items()},
         "stations": stations,
         "contacts": contacts,
         "active_satellites": active_satellites,
@@ -441,6 +447,20 @@ def _build_player_plan(
             })
             current["switch_count"] = len(current["switches"])
     coverage_segments.sort(key=lambda row: row["start_utc"])
+    single_daily = new_plan.get("single_daily_contact", False)
+    # Validate the merged timeline independently, including frozen minutes
+    # and midnight. A future contact cannot repair a break in the prefix.
+    last_end, longest, current, runs = {}, defaultdict(int), defaultdict(int), defaultdict(int)
+    for segment in coverage_segments:
+        for sample in segment["samples"]:
+            at = _sample_time(sample)
+            key = (segment["satellite_id"], _day_of(at))
+            if last_end.get(key) != at:
+                runs[key] += 1
+                current[key] = 0
+            current[key] += STEP_S
+            longest[key] = max(longest[key], current[key])
+            last_end[key] = at + timedelta(seconds=STEP_S)
     frozen_cov, _ = _coverage_map(frozen_segments)
     new_cov, _ = _coverage_map(new_segments)
     high_by_key = _high_elevation_map(coverage_segments, satellite_by_id)
@@ -478,6 +498,8 @@ def _build_player_plan(
             ),
         )
         covered = frozen_cov.get(key, 0) + new_cov.get(key, 0)
+        if single_daily and (runs[key] != 1 or longest[key] < target or longest[key] != covered):
+            raise ReplanError(f"{satellite_id} 在 {day} 无法保持单段连续建链，已保留原计划")
         gap = max(0, target - covered)
         high_target = int(
             (parent_row or {}).get("high_elevation_required_s")
@@ -503,6 +525,9 @@ def _build_player_plan(
                 or satellite_by_id.get(satellite_id).code,
                 "date": day,
                 "required_s": target,
+                "continuous_required": single_daily,
+                "continuous_required_s": target if single_daily else 0,
+                "longest_chain_s": longest[key],
                 "coverage_s": covered,
                 "gap_s": gap,
                 "high_elevation_required_s": high_target,
@@ -659,10 +684,78 @@ def _build_player_plan(
         if old is not None and int(old) != int(target):
             adjustments.append(
                 {
+                    "kind": "demand",
                     "satellite_id": satellite_id,
                     "date": day,
                     "before_required_s": int(old),
                     "after_required_s": int(target),
+                }
+            )
+    parent_satellite_by_id = {
+        row.get("satellite_id"): row for row in parent_plan.get("satellites") or []
+    }
+    for row in final_days:
+        old = parent_day_by_key.get((row["satellite_id"], row["date"])) or {}
+        if not old:
+            continue
+        changed = any(
+            int(old.get(field) or 0) != int(row.get(field) or 0)
+            for field in (
+                "coverage_s", "gap_s", "longest_chain_s",
+                "high_elevation_s", "high_elevation_gap_s",
+            )
+        )
+        if changed:
+            adjustments.append(
+                {
+                    "kind": "day",
+                    "satellite_id": row["satellite_id"],
+                    "satellite_code": row.get("satellite_code"),
+                    "date": row["date"],
+                    "before_coverage_s": int(old.get("coverage_s") or 0),
+                    "after_coverage_s": int(row.get("coverage_s") or 0),
+                    "before_gap_s": int(old.get("gap_s") or 0),
+                    "after_gap_s": int(row.get("gap_s") or 0),
+                    "before_longest_chain_s": int(old.get("longest_chain_s") or 0),
+                    "after_longest_chain_s": int(row.get("longest_chain_s") or 0),
+                    "before_high_elevation_s": int(old.get("high_elevation_s") or 0),
+                    "after_high_elevation_s": int(row.get("high_elevation_s") or 0),
+                }
+            )
+    for row in satellite_rows:
+        old = parent_satellite_by_id.get(row["satellite_id"])
+        if not old:
+            continue
+        before_quality = old.get("avg_quality")
+        after_quality = row.get("avg_quality")
+        before_data = float(old.get("data_volume_gb") or 0.0)
+        after_data = float(row.get("data_volume_gb") or 0.0)
+        before_switches = int(old.get("switch_count") or 0)
+        after_switches = int(row.get("switch_count") or 0)
+        before_chains = int(old.get("chain_count") or 0)
+        after_chains = int(row.get("chain_count") or 0)
+        if (
+            before_quality != after_quality
+            or round(before_data, 3) != round(after_data, 3)
+            or before_switches != after_switches
+            or before_chains != after_chains
+        ):
+            adjustments.append(
+                {
+                    "kind": "summary",
+                    "satellite_id": row["satellite_id"],
+                    "satellite_code": row.get("satellite_code"),
+                    "date": "汇总",
+                    "before_coverage_s": int(old.get("coverage_s") or 0),
+                    "after_coverage_s": int(row.get("coverage_s") or 0),
+                    "before_quality": before_quality,
+                    "after_quality": after_quality,
+                    "before_data_gb": before_data,
+                    "after_data_gb": after_data,
+                    "before_switch_count": before_switches,
+                    "after_switch_count": after_switches,
+                    "before_chain_count": before_chains,
+                    "after_chain_count": after_chains,
                 }
             )
 
@@ -710,6 +803,7 @@ def _build_player_plan(
         "model": "link_coverage",
         "mode": "weather" if parent_plan.get("weather_applied") else "geometry",
         "replan": True,
+        "single_daily_contact": single_daily,
         "method": new_plan.get("method") or parent_plan.get("method") or "lexicographic",
         "optimizer": new_plan.get("optimizer") or new_plan.get("method") or "lexicographic",
         "optimization_method": new_plan.get("method") or parent_plan.get("method") or "lexicographic",
@@ -771,6 +865,9 @@ def _build_player_plan(
             "satellite_count": len(satellite_rows),
             "satisfied_satellite_days": len(satisfied),
             "governed_satellite_days": len(governed),
+            "continuity_required_days": len(governed) if single_daily else 0,
+            "continuity_constrained_days": len(governed) if single_daily else 0,
+            "continuity_satisfied_days": len(governed) if single_daily else 0,
             "total_coverage_s": total_coverage,
             "total_switch_count": sum(row["switch_count"] for row in satellite_rows),
             "total_gap_s": total_gap,
@@ -842,7 +939,11 @@ def execute_coverage_replan(
     resources, planning, _tasks, satellites = _load_record(parent_record)
     plan_start = _parse_utc(parent_plan["start_utc"])
     plan_end = _parse_utc(parent_plan["end_utc"])
-    parent_weather = parent_record.get("weather_snapshot") or parent_plan.get("weather")
+    # Keep the full plan weather (including the effective restriction blocks).
+    # The history snapshot intentionally stores only the forecast tables and
+    # does not carry ``blocks``; using it here made replan results unreadable
+    # in the antenna/weather legend (which expects blocks to exist).
+    parent_weather = parent_plan.get("weather") or parent_record.get("weather_snapshot")
     weather_enabled = bool(parent_plan.get("weather_applied"))
     if event.kind in {"rain", "gust"} and not weather_enabled:
         raise ReplanError("几何覆盖计划没有气象快照，不能应用天气事件")
@@ -863,6 +964,8 @@ def execute_coverage_replan(
         (row["satellite_id"], row["date"]): int(row["required_s"])
         for row in parent_plan.get("days") or []
     }
+    if parent_plan.get("single_daily_contact") or parent_plan.get("hours", 0) >= 24:
+        target_by_key = {key: max(value, MIN_DAILY_CONTACT_S) for key, value in target_by_key.items()}
     if event.kind == "demand":
         satellite = next(
             (item for item in planning_modified.satellites if item.id == event.satellite_id),
@@ -1048,6 +1151,10 @@ def execute_coverage_replan(
         weather_snapshot=modified_weather,
         method=method,
         epsilon=inherited_epsilon,
+        optimizer_mode=parent_params.get("optimizer_mode", "fast"),
+        nsga_population=max(6, parent_params.get("population") or 6),
+        nsga_generations=max(2, parent_params.get("generations") or 3),
+        random_seed=parent_params.get("random_seed", 13),
         min_link_duration_s=inherited_min_link_s,
         max_solver_seconds=inherited_max_solver_s,
         weights=inherited_weights,

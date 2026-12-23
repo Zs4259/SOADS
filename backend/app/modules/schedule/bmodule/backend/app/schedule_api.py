@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import logging
+import os
+from time import monotonic
 from datetime import timedelta
 from typing import Literal
 
@@ -8,8 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .models import normalize_utc
-from .link_coverage_engine import solve_link_coverage
-from .orbit_api import orbit_scene
+from .link_coverage_engine import BEIJING, MIN_DAILY_CONTACT_S, STEP_S, prepare_links, solve_link_coverage
+from .orbit_api import build_orbit_scene, orbit_scene
 from .planning_api import get_planning_store, get_resource_store
 from .planning_store import PlanningStore
 from .schedule_engine import build_geometry_plan, state_fingerprint
@@ -54,7 +57,11 @@ class ScheduleSolveRequest(BaseModel):
     weights: ScheduleWeights = Field(default_factory=ScheduleWeights)
     coverage_weights: LinkCoverageWeights = Field(default_factory=LinkCoverageWeights)
     epsilon: float = Field(default=0.0, ge=0.0, le=0.5)
-    coverage_epsilon: float = Field(default=0.02, ge=0.0, le=0.1)
+    optimizer_mode: Literal["fast", "research"] = "fast"
+    nsga_population: int | None = Field(default=None, ge=6, le=128)
+    nsga_generations: int | None = Field(default=None, ge=2, le=200)
+    random_seed: int = Field(default=13, ge=0, le=2147483647)
+    coverage_epsilon: float | None = Field(default=None, ge=0.0, le=0.1)
     min_link_duration_s: int = Field(default=300, ge=60, le=3600)
     max_solver_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
     quality_enabled: bool = True
@@ -75,6 +82,8 @@ class ScheduleSolveRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_weighted_weights(self) -> "ScheduleSolveRequest":
+        if self.coverage_epsilon is None:
+            self.coverage_epsilon = .03 if self.optimizer_mode == "research" and self.method == "epsilon" else 0.
         if self.method == "weighted_sum":
             total = (
                 self.weights.priority
@@ -96,6 +105,12 @@ class ScheduleSolveRequest(BaseModel):
             if coverage_total <= 0:
                 raise ValueError("覆盖模型加权求和的权重之和必须大于 0")
         return self
+
+
+@router.get("/coverage-rules", summary="日计划连续建链规则")
+def coverage_rules() -> dict:
+    return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
+            "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
 
 
 @router.get("/weather", summary="查看调度时段内的有效气象缓存")
@@ -121,6 +136,34 @@ def refresh_weather(
         resources.state(), start, start + timedelta(hours=payload.hours), "force")[0]
 
 
+def _check_daily_contacts(plan: dict, satellites) -> None:
+    """Validate the actual bars and minutes before exposing any daily candidate."""
+    start, end = parse_utc(plan["start_utc"]), parse_utc(plan["end_utc"])
+    step = timedelta(seconds=STEP_S)
+    times = {}
+    for bar in plan["coverage_segments"]:
+        at = parse_utc(bar["start_utc"])
+        for sample in bar["samples"]:
+            if (parse_utc(sample["at_utc"]) != at or not start <= at < end
+                    or sorted(link["band"] for link in sample["links"]) != ["Ka", "Ka", "S"]):
+                raise HTTPException(409, "建链段中存在缺失时刻或不完整的 2Ka+1S 链路，已取消保存")
+            key = bar["satellite_id"], at.astimezone(BEIJING).date()
+            times.setdefault(key, []).append(at)
+            at += step
+        if at != parse_utc(bar["end_utc"]):
+            raise HTTPException(409, "建链段结束时间与实际通信不符，已取消保存")
+    for sat in satellites:
+        if not sat.enabled:
+            continue
+        day = start.astimezone(BEIJING).date()
+        while day <= (end - step).astimezone(BEIJING).date():
+            minutes = sorted(times.get((sat.id, day), []))
+            if (len(minutes) * STEP_S < max(MIN_DAILY_CONTACT_S, sat.daily_min_link_s)
+                    or any(b - a != step for a, b in zip(minutes, minutes[1:]))):
+                raise HTTPException(409, f"{sat.code} 在 {day} 的建链存在中断或连续时长不足，已取消保存")
+            day += timedelta(days=1)
+
+
 @router.post("/solve", summary="生成几何或气象感知调度计划")
 def solve_schedule(
     payload: ScheduleSolveRequest,
@@ -128,21 +171,31 @@ def solve_schedule(
     planning: PlanningStore = Depends(get_planning_store),
     resources: ResourceStore = Depends(get_resource_store),
 ) -> dict:
-    scene = orbit_scene(
-        start=payload.start_utc,
-        hours=payload.hours,
-        step_s=60,
-        planning=planning,
-        resources=resources,
-    )
+    started = monotonic()
+    app_state = request.app.state
+    link_model = payload.schedule_model == "link_coverage"
+    devices, tasks = resources.state(), planning.state()
+    if link_model:
+        # Keep only the last scene and radio table per app. Publish each key
+        # and its immutable input together so concurrent calls cannot mix them.
+        scene_key = (payload.start_utc, payload.hours, STEP_S,
+                     tuple((s.id, s.tle_line1, s.tle_line2) for s in tasks.satellites))
+        previous, scene = getattr(app_state, "coverage_scene", (None, None))
+        scene_hit = previous == scene_key
+        if not scene_hit:
+            scene = build_orbit_scene(payload.start_utc, payload.hours, STEP_S, tasks, devices,
+                                      visibility_details=False)
+            app_state.coverage_scene = (scene_key, scene)
+    else:
+        scene = orbit_scene(start=payload.start_utc, hours=payload.hours, step_s=STEP_S,
+                            planning=planning, resources=resources)
+    scene_done = monotonic()
     try:
-        devices, tasks = resources.state(), planning.state()
         weather = None
         weather_snapshot = None
         epsilon = payload.epsilon
         hours = None
         summary = None
-        link_model = payload.schedule_model == "link_coverage"
         if payload.weather_enabled:
             summary, hours = request.app.state.weather_cache.snapshot(
                 devices, parse_utc(scene["start_utc"]), parse_utc(scene["end_utc"]), "auto")
@@ -163,16 +216,37 @@ def solve_schedule(
             if not link_model and payload.method == "weighted_sum":
                 epsilon = 0
         if link_model:
+            fingerprint = state_fingerprint(devices, tasks)
+            radio_key = (scene_key, scene.get("orbit_source"), fingerprint,
+                         payload.high_elevation_enabled, payload.weather_enabled,
+                         os.getenv("SATMODB_RAIN_HEIGHT_KM"), deepcopy(hours))
+            previous, prepared, duration_cache = getattr(app_state, "coverage_radio", (None, None, None))
+            radio_hit = previous == radio_key
+            if not radio_hit:
+                prepared = prepare_links(scene, planning_state=tasks, resource_state=devices,
+                                         weather_enabled=payload.weather_enabled,
+                                         weather_snapshot=weather_snapshot,
+                                         high_elevation_enabled=payload.high_elevation_enabled)
+                # A duration proof is valid only for this exact RF table.
+                duration_cache = {}
+                app_state.coverage_radio = (radio_key, prepared, duration_cache)
+            ready = monotonic()
             plan = solve_link_coverage(
                 scene,
                 tasks,
                 devices,
+                prepared=prepared,
+                duration_cache=duration_cache,
                 start_utc=payload.start_utc,
                 hours=payload.hours,
                 weather_enabled=payload.weather_enabled,
                 weather_snapshot=weather_snapshot,
                 method=payload.method,
                 epsilon=payload.coverage_epsilon,
+                optimizer_mode=payload.optimizer_mode,
+                nsga_population=payload.nsga_population,
+                nsga_generations=payload.nsga_generations,
+                random_seed=payload.random_seed,
                 min_link_duration_s=payload.min_link_duration_s,
                 max_solver_seconds=payload.max_solver_seconds,
                 weights=payload.coverage_weights.model_dump(),
@@ -196,12 +270,23 @@ def solve_schedule(
                     status_code=503 if status == "UNKNOWN" else 409,
                     detail=reason,
                 )
-            plan["input_fingerprint"] = state_fingerprint(devices, tasks)
+            plan["input_fingerprint"] = fingerprint
+            plan["solver"]["timings"] = {
+                "orbit_s": round(scene_done - started, 3),
+                "radio_and_weather_s": round(ready - scene_done, 3),
+                "model_and_solve_s": round(monotonic() - ready, 3),
+                "orbit_cache_hit": scene_hit, "radio_cache_hit": radio_hit,
+            }
             plan["input_updated_at"] = {
                 "resources": devices.updated_at,
                 "planning": tasks.updated_at,
             }
             frontier = plan.pop("_frontier_plans", [plan])
+            if payload.hours >= 24:
+                _check_daily_contacts(plan, tasks.satellites)
+                for candidate in frontier:
+                    if candidate is not plan:
+                        _check_daily_contacts(candidate, tasks.satellites)
             result = {"plan": plan, "frontier": frontier}
             history_metadata = None
         else:

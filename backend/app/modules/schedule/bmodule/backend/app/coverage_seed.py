@@ -8,7 +8,7 @@ from itertools import groupby
 from ortools.sat.python import cp_model
 
 
-def interval_seed(coverage, step_s, guard_minutes):
+def interval_seed(coverage, step_s, guard_minutes, *, upper_bound=False):
     prepared = coverage.prepared
     by_minute = defaultdict(lambda: defaultdict(list))
     locked = set()
@@ -28,6 +28,9 @@ def interval_seed(coverage, step_s, guard_minutes):
         if state and state.get("satellite_id") != sat and minute < guard_minutes[antenna]:
             continue
         by_minute[sat, minute][option.station_id].append((antenna, band))
+
+    if coverage.single_daily_contact:
+        return _daily_seed(coverage, step_s, guard_minutes, by_minute, locked, upper_bound)
 
     # Keep one stable 2Ka+1S combination per station. Where necessary
     # consider a cross-station combination too. Only the seed is restricted.
@@ -112,4 +115,96 @@ def interval_seed(coverage, step_s, guard_minutes):
             left = solver.value(start)
             for minute in range(left, left + solver.value(size)):
                 selected.update((sat, antenna, band, minute) for antenna, band in bundle)
+    return selected
+
+
+def _daily_seed(coverage, step_s, guards, by_minute, locked, upper_bound):
+    """Maximise shared interval lengths, choosing the three receivers jointly.
+
+    Each receiver must cover the entire interval. A dual-band dish occupies
+    one physical resource. The full model checks every proposed minute, and
+    can also use seamless handovers where the satellite permits them.
+    """
+    prepared = coverage.prepared
+    windows = defaultdict(lambda: defaultdict(list))
+    for (sid, t), stations in by_minute.items():
+        for links in stations.values():
+            for link in links:
+                windows[sid, prepared.minute_day[t]][link].append(t)
+    model = cp_model.CpModel()
+    resources = defaultdict(list)
+    intervals = []
+    for (sid, day), seconds in coverage.demand.items():
+        if sid in coverage.locked_assignments:
+            continue
+        started = day in coverage.initial_state.get("started_days", {}).get(sid, [])
+        if started and not seconds:
+            continue
+        required = seconds if started else max(
+            seconds, coverage.min_link_duration_s, coverage.min_station_dwell_s
+        )
+        length = max(1, (required + step_s - 1) // step_s)
+        first = prepared.minute_day.index(day)
+        end = first + prepared.day_minutes[day]
+        if first + length > end:
+            return None if upper_bound else set()
+        start = model.new_int_var(first, end - length, "")
+        finish = model.new_int_var(first + length, end, "")
+        size = model.new_int_var(length, end - first, "")
+        model.add(finish == start + size)
+        if started:
+            model.add(start == 0)
+        terminal = prepared.satellite_by_id[sid]
+        pad = (terminal.link_setup_s + terminal.link_teardown_s + step_s - 1) // step_s
+        resources["terminal", sid].append(model.new_interval_var(start, size + pad, finish + pad, ""))
+        choices = []
+        by_antenna, by_station, by_band = defaultdict(list), defaultdict(list), defaultdict(list)
+        for (aid, band), times in windows[sid, day].items():
+            for _, group in groupby(enumerate(sorted(times)), key=lambda item: item[1] - item[0]):
+                run = [t for _, t in group]
+                if len(run) < length:
+                    continue
+                use = model.new_bool_var("")
+                model.add(start >= run[0]).only_enforce_if(use)
+                model.add(finish <= run[-1] + 1).only_enforce_if(use)
+                by_band[band].append(use)
+                by_antenna[aid].append(use)
+                by_station[prepared.antenna_by_id[aid].station_id].append(use)
+                choices.append((aid, band, use))
+        model.add(sum(by_band["Ka"]) == 2)
+        model.add(sum(by_band["S"]) == 1)
+        if not coverage.allow_cross_station:
+            sites = []
+            for variables in by_station.values():
+                site = model.new_bool_var("")
+                model.add_max_equality(site, variables)
+                sites.append(site)
+            model.add_exactly_one(sites)
+        for aid, variables in by_antenna.items():
+            use = model.new_bool_var("")
+            model.add_max_equality(use, variables)
+            guard = guards[aid]
+            resources["dish", aid].append(model.new_optional_interval_var(
+                start, size + guard, finish + guard, use, ""
+            ))
+        intervals.append((sid, start, finish, size, choices))
+    if not intervals:
+        return None if upper_bound else locked
+    for group in resources.values():
+        model.add_no_overlap(group)
+    model.maximize(sum(row[3] for row in intervals))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = min(4.0, max(1.0, coverage.max_solver_seconds / 3))
+    solver.parameters.num_search_workers = 2
+    solver.parameters.random_seed = 13
+    if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return None if upper_bound else set()
+    if upper_bound:
+        # CP-SAT's proven maximisation bound, never just its incumbent.
+        return round(solver.best_objective_bound) * step_s
+    selected = locked.copy()
+    for sid, start, finish, _, choices in intervals:
+        for aid, band, use in choices:
+            if solver.value(use):
+                selected.update((sid, aid, band, t) for t in range(solver.value(start), solver.value(finish)))
     return selected

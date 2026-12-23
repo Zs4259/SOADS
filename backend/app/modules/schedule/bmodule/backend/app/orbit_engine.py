@@ -152,6 +152,10 @@ def propagate_tracks(
         target_frame = itrf if frame == "ecef" else eme2000
         start_date = _absolute_date(start_utc.astimezone(UTC))
 
+        # All TLE propagators share their native TEME frame. A position-only
+        # transform depends on the sample time, not on which satellite we use.
+        transforms = []
+        native_frame = None
         tracks: list[list[list[float]]] = []
         for line1, line2 in tles:
             try:
@@ -161,10 +165,19 @@ def propagate_tracks(
                 raise OrbitEngineError(f"Orekit TLEPropagator 创建失败：{exc}") from exc
 
             points: list[list[float]] = []
+            if len(tles) > 1 and count <= 4321 and not transforms:
+                native_frame = propagator.getFrame()
+                for index in range(count):
+                    date = start_date.shiftedBy(float(index * step_s))
+                    transforms.append((date, native_frame.getStaticTransformTo(target_frame, date)))
+            shared = transforms and native_frame == propagator.getFrame()
             for index in range(count):
-                date = start_date.shiftedBy(float(index * step_s))
-                pv = propagator.getPVCoordinates(date, target_frame)
-                position = pv.getPosition()
+                if shared:
+                    date, transform = transforms[index]
+                    position = transform.transformPosition(propagator.getPVCoordinates(date).getPosition())
+                else:
+                    date = start_date.shiftedBy(float(index * step_s))
+                    position = propagator.getPVCoordinates(date, target_frame).getPosition()
                 points.append(
                     [
                         round(float(position.getX()) / 1000.0, 4),

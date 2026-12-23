@@ -6,14 +6,14 @@ potential ``2 Ka + 1 S`` service slice, and the optimiser decides how much of
 the satellite's visible time to keep on air, with what antennas and through
 which stations.
 
-The model is intentionally time-indexed at the same 60 second cadence as the
-orbit scene.  Link availability and quality are precomputed, infeasible
-combinations are omitted, and CP-SAT only sees feasible link variables.
+Fixed-receiver day plans use compact intervals. Other workloads retain the
+minute model. Both use the same precomputed 60-second link samples.
 """
 from __future__ import annotations
 
 import math
 import os
+from time import monotonic
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from ortools.sat.python import cp_model
 
+from .coverage_intervals import DailyIntervals
 from .coverage_seed import interval_seed
 from .link_quality import (
     elevation_quality,
@@ -41,6 +42,7 @@ from .weather_sources import format_utc, parse_utc
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 STEP_S = 60
+MIN_DAILY_CONTACT_S = 4 * 3600
 MAX_SOLVER_SECONDS = 20.0
 OBJECTIVE_SCALE = 1_000_000_000
 
@@ -273,32 +275,25 @@ def prepare_links(
         for antenna in antenna_by_id.values()
     }
 
+    # Station rain and equipment availability do not depend on the satellite.
+    # Evaluate them once per site/dish per minute, even for a large constellation.
+    blocked = {aid: wind_blocked[aid] + station_outages_by_antenna[aid] + outage_by_antenna[aid]
+               for aid in antenna_by_id}
     for minute in range(count):
         moment = start + timedelta(seconds=minute * STEP_S)
+        weather_at = {sid: _rain_at(rows, moment) for sid, rows in station_weather.items()}
+        unavailable = {aid for aid, intervals in blocked.items()
+                       if intervals and _blocked(intervals, minute * STEP_S, (minute + 1) * STEP_S)}
         for satellite in satellites:
             for antenna in antenna_by_id.values():
                 station_id = antenna.station_id
                 allowed = antenna.allowed_satellite_ids
-                if allowed and satellite.id not in allowed:
+                if allowed and satellite.id not in allowed and satellite.code not in allowed:
                     continue
                 elevation, azimuth, horizon = sample_angles[(satellite.id, station_id)][minute]
                 station = station_by_id[station_id]
-                weather_row = (
-                    _rain_at(station_weather.get(station_id, []), moment)
-                    if weather_enabled
-                    else None
-                )
-                mode_blocked = _blocked(
-                    wind_blocked[antenna.id], minute * STEP_S, (minute + 1) * STEP_S
-                ) or _blocked(
-                    station_outages_by_antenna[antenna.id],
-                    minute * STEP_S,
-                    (minute + 1) * STEP_S,
-                ) or _blocked(
-                    outage_by_antenna[antenna.id],
-                    minute * STEP_S,
-                    (minute + 1) * STEP_S,
-                )
+                weather_row = weather_at.get(station_id)
+                mode_blocked = antenna.id in unavailable
 
                 for band in ("Ka", "S"):
                     config = antenna.ka if band == "Ka" else antenna.s
@@ -633,6 +628,11 @@ class CoverageModel:
         continuous_daily_requirement: bool = False,
         min_station_dwell_s: int = 300,
         max_station_switches_per_satellite_day: int | None = 4,
+        skip_coverage_phase: bool = False,
+        optimizer_mode: str = "fast",
+        nsga_population: int | None = None,
+        nsga_generations: int | None = None,
+        random_seed: int = 13,
     ) -> None:
         self.prepared = prepared
         self.start = start
@@ -664,16 +664,28 @@ class CoverageModel:
         self.locked_assignments = dict(locked_assignments or {})
         self.min_station_dwell_s = min_station_dwell_s
         self.seed_solver = None
-        self.continuous_daily_requirement = continuous_daily_requirement
+        # Day plans always guarantee a single contact. A replan can have just
+        # minutes left and must still enforce the parent plan's daily rule.
+        self.single_daily_contact = hours >= 24 or bool(self.initial_state.get("single_daily_contact"))
+        self.continuous_daily_requirement = self.single_daily_contact or continuous_daily_requirement
+        self.coverage_phase = None
         self.max_station_switches_per_satellite_day = max_station_switches_per_satellite_day
+        self.skip_coverage_phase = skip_coverage_phase
         self.continuity_required_days: set[tuple[str, str]] = set()
         self.continuity_constrained_days: set[tuple[str, str]] = set()
         self.nsga_cache: dict[tuple[int, ...], dict[str, Any]] = {}
         self.last_weighted_weights: dict[str, float] = {}
         self.last_weighted_coefficients: dict[str, int] = {}
         self.last_weighted_scale = OBJECTIVE_SCALE
-        self.nsga_population = 0
-        self.nsga_generations = 0
+        self.optimizer_mode = optimizer_mode
+        self.random_seed = random_seed
+        self.nsga_population = self.nsga_generations = 0
+        self.evolution = None
+        self.epsilon_slack = 0
+        self.ratio_seed = None
+        if method in {"nsga2", "nsga3"}:
+            self.nsga_population = nsga_population or (24 if optimizer_mode == "research" else 6)
+            self.nsga_generations = nsga_generations or (15 if optimizer_mode == "research" else 3)
         self.model = cp_model.CpModel()
         self.x: dict[tuple[str, str, str, int], cp_model.IntVar] = {}
         self.x_by_satellite_band_minute: dict[
@@ -700,7 +712,30 @@ class CoverageModel:
         self.last_status: int | None = None
         self.good_status: int | None = None
         self.frontier_entries: list[dict[str, Any]] = []
-        self._build()
+        self.intervals = None
+        self.duration_cache = None
+        self.deadline = None
+        self.solve_calls = 0
+        self._max_rate_units = max((round(v.rate_mbps * STEP_S / 8) for v in prepared.options.values()), default=1)
+        # A fixed-receiver contact is mandatory only when acquiring a
+        # replacement leg needs downtime. Preserve the general solver for
+        # seamless handovers, partial days and frozen prefixes.
+        if (hours in (24, 48, 72) and len(prepared.minute_day) == hours * 60
+                and len(prepared.days) * 24 == hours
+                and all(prepared.day_minutes[day] == 1440 for day in prepared.days)
+                and not (self.initial_state or self.locked_assignments or self.skip_coverage_phase
+                         or self.daily_requirements or self.high_elevation_requirements)
+                and all(s.link_setup_s + s.link_teardown_s > 0 for s in prepared.satellites)
+                and all(_max_guard(a) * STEP_S + max(s.link_setup_s for s in prepared.satellites)
+                        + max(s.link_teardown_s for s in prepared.satellites) < MIN_DAILY_CONTACT_S
+                        for a in prepared.antenna_by_id.values())):
+            # The compact solver shares the user budget across the whole
+            # horizon. Only the generic minute model needs time scaling.
+            self.max_solver_seconds = min(self.max_solver_seconds, self.baseline_max_solver_seconds)
+            self.intervals = DailyIntervals(self, STEP_S, MIN_DAILY_CONTACT_S, _switch_seconds,
+                                            link_priority_band_weights, _max_guard)
+        else:
+            self._build()
 
     def _build(self) -> None:
         prepared = self.prepared
@@ -956,10 +991,13 @@ class CoverageModel:
                     == sum(self.y[(satellite.id, minute)] * STEP_S for minute in indices)
                 )
                 self.coverage[(satellite.id, day)] = cov
-                target = self.daily_requirements.get(
-                    (satellite.id, day),
-                    _day_demand_s(int(satellite.daily_min_link_s), day_minutes[day]),
-                )
+                nominal = int(satellite.daily_min_link_s)
+                if self.single_daily_contact:
+                    nominal = max(MIN_DAILY_CONTACT_S, nominal)
+                else:
+                    nominal = _day_demand_s(nominal, day_minutes[day])
+                # Only the unfrozen balance is due when replanning.
+                target = self.daily_requirements.get((satellite.id, day), nominal)
                 self.demand[(satellite.id, day)] = target
                 gap = self.model.NewIntVar(
                     0, max(1, target), f"gap_{satellite.id}_{day}"
@@ -1005,7 +1043,20 @@ class CoverageModel:
                     )
                     self.model.AddMaxEquality(high_gap, [0, high_target - high_cov])
                     self.high_gap[(satellite.id, day)] = high_gap
-                if self.continuous_daily_requirement and target > 0:
+                if self.single_daily_contact:
+                    key = (satellite.id, day)
+                    self.continuity_required_days.add(key)
+                    self.continuity_constrained_days.add(key)
+                    self.model.add(cov >= target)
+                    # In the daily slice, count a contact crossing midnight
+                    # once. During a replan the frozen prefix may have used
+                    # that one start already, so only continuation is allowed.
+                    starts = [self.start_vars[satellite.id, i] for i in indices]
+                    if day in self.initial_state.get("started_days", {}).get(satellite.id, []):
+                        self.model.add(sum(starts) == 0)
+                    else:
+                        self.model.add(self.y[satellite.id, indices[0]] + sum(starts[1:]) <= 1)
+                elif self.continuous_daily_requirement and target > 0:
                     self.continuity_required_days.add((satellite.id, day))
                     required_minutes = _ceil_int(target / STEP_S)
                     if (
@@ -1269,10 +1320,96 @@ class CoverageModel:
         self._set_hint(check)
         return check
 
+    def _maximize_daily_duration(self):
+        """Preserve the best feasible duration across all subsequent objectives."""
+        best = self.seed_solver
+        duration = best.value(self.coverage_expr) if best is not None else 0
+        bound = None
+        if best is not None and not (self.method == "epsilon" and self.epsilon > 0):
+            self.model.add(self.coverage_expr >= duration)
+            # For one day with break-before-make terminals, every valid run
+            # uses fixed receivers. Dropping all inter-satellite guards is a
+            # relaxation. Matching its bound proves the full duration optimum.
+            if (len(self.prepared.days) == 1 and not self.initial_state
+                    and not self.locked_assignments
+                    and all(s.link_setup_s + s.link_teardown_s for s in self.prepared.satellites)):
+                bound = interval_seed(self, STEP_S, dict.fromkeys(self.prepared.antenna_by_id, 0),
+                                      upper_bound=True)
+            if bound == duration:
+                self.coverage_phase = {"objective": "coverage", "status": "OPTIMAL",
+                                       "value": duration, "upper_bound_s": bound}
+                return True
+        primary_started = monotonic()
+        multi_day = self.intervals is not None and self.hours > 24
+        reused = False
+        repaired = None
+        if multi_day:
+            solver = self.intervals.restore_duration(self)
+            reused = solver is not None
+            if not reused:
+                repaired = self.intervals.day_bounds(self)
+        if reused:
+            status = cp_model.OPTIMAL
+            self._set_hint(solver)
+        else:
+            solver, status = self._run("coverage", limit=7.0 if multi_day else None)
+            # Keep the validated midnight repair available if the unrestricted
+            # search spends its short pass exploring invalid turns.
+            if multi_day and status == cp_model.UNKNOWN and repaired is not None:
+                solver, status = repaired, cp_model.FEASIBLE
+                self._set_hint(solver)
+            if multi_day and self.deadline - monotonic() > 1 and status == cp_model.UNKNOWN:
+                solver, status = self._run("coverage")
+            if multi_day and status == cp_model.OPTIMAL:
+                self.intervals.remember_duration(self, solver)
+        self.coverage_phase = {"objective": "coverage", "status": self.status_name(status),
+                               "time_s": round(monotonic() - primary_started, 3),
+                               "duration_cache_hit": reused}
+        if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            duration = solver.value(self.coverage_expr)
+            floor = duration
+            if self.method == "epsilon":
+                if self.quality_enabled and duration > 0:
+                    self.epsilon_slack = int(math.floor(duration / STEP_S * self.epsilon + 1e-9))
+                floor -= self.epsilon_slack * STEP_S
+                self.coverage_phase.update(coverage_max=duration, epsilon_target=floor,
+                                           coverage_floor_only=True)
+            self.model.add(self.coverage_expr >= floor)
+            self.seed_solver = solver
+            if self.intervals:
+                probe_seconds = 2.5 if self.optimizer_mode == "research" else .6
+                self.intervals.add_scores(self, solver, min(self.deadline, monotonic() + probe_seconds))
+            if solver is repaired:
+                self.coverage_phase["upper_bound_s"] = sum(self.intervals.upper_by_day.values())
+            else:
+                self.coverage_phase["upper_bound_s"] = duration if reused else round(solver.best_objective_bound)
+            # The duration solution is a valid fallback if a later objective
+            # times out. The later stages must report their own solve status.
+            self.good_status = None
+        elif status != cp_model.UNKNOWN or best is None:
+            return False
+        self.coverage_phase["value"] = duration
+        return True
+
+    def _optimize(self, solver):
+        self.solve_calls += 1
+        if self.deadline is not None:
+            budget = min(solver.parameters.max_time_in_seconds, max(.001, self.deadline - monotonic()))
+            if self.intervals:
+                return self.intervals.optimize(self, solver, budget)
+            solver.parameters.max_time_in_seconds = budget
+        return solver.solve(self.model)
+
     def solve(self) -> dict:
+        # One search budget across all days and objective stages.
+        if self.single_daily_contact or self.method in {"nsga2", "nsga3"}:
+            self.deadline = monotonic() + self.max_solver_seconds
         if len(self.x) >= 1000:
             self.seed_solver = self._seed()
-        if self.method == "lexicographic":
+        if (self.single_daily_contact and not self.skip_coverage_phase
+                and not self._maximize_daily_duration()):
+            solver, phases = None, [self.coverage_phase]
+        elif self.method == "lexicographic":
             solver, phases = self._solve_lexicographic()
         elif self.method == "weighted_sum":
             solver, phases = self._solve_weighted(self.weights)
@@ -1295,6 +1432,8 @@ class CoverageModel:
                 "INFEASIBLE": "当前的连续建链、高仰角、换站或资源锁定条件无法同时满足",
                 "MODEL_INVALID": "调度模型校验失败，请检查设备参数和求解日志",
             }.get(status, "求解时限内未找到可行计划")
+            if self.single_daily_contact and status == "INFEASIBLE":
+                reason = "无法满足每星每日仅一段、连续至少 4 小时及已配置的更高要求，请检查可见窗口、天线冲突或冻结时段"
             return {
                 "schema_version": 2,
                 "model": "link_coverage",
@@ -1313,7 +1452,17 @@ class CoverageModel:
             }
         if self.method in {"pareto_scan", "nsga2", "nsga3"} and self.frontier_entries:
             plans = []
+            seen_assignments = set()
+            if self.intervals:
+                variables = [v for pair in self.intervals.windows.values() for v in pair]
+                variables.extend(self.intervals.receivers.values())
             for entry in self.frontier_entries:
+                if self.intervals:
+                    # Avoid expanding identical plans into thousands of samples.
+                    signature = tuple(entry["solver"].value(v) for v in variables)
+                    if signature in seen_assignments:
+                        continue
+                    seen_assignments.add(signature)
                 plan = self._build_plan(
                     entry["solver"],
                     [entry["phase"]],
@@ -1344,7 +1493,7 @@ class CoverageModel:
             return main
         return self._build_plan(solver, phases)
 
-    def _run(self, objective: str | None) -> tuple[cp_model.CpSolver, int]:
+    def _run(self, objective: str | None, limit=None) -> tuple[cp_model.CpSolver, int]:
         self.model.ClearObjective()
         if objective is not None:
             if objective == "worst":
@@ -1357,6 +1506,9 @@ class CoverageModel:
                 self.model.Maximize(self.fairness if self.fairness is not None else 0)
             elif objective == "quality":
                 self.model.Maximize(self.quality_expr)
+            elif objective == "mean_quality":
+                q, seconds = self.quality_reference
+                self.model.Maximize(self.quality_expr * seconds - q * self.coverage_expr)
             elif objective == "starts":
                 self.model.Minimize(self.start_expr + self.antenna_assignment_expr)
             elif objective == "data":
@@ -1366,12 +1518,12 @@ class CoverageModel:
             else:
                 raise ValueError(f"unknown coverage objective: {objective}")
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = self.max_solver_seconds
+        solver.parameters.max_time_in_seconds = min(self.max_solver_seconds, limit or self.max_solver_seconds)
         solver.parameters.num_search_workers = 2 if self.hours >= 24 else 4
         if self.seed_solver is not None:
             solver.parameters.max_presolve_iterations = 1
-        solver.parameters.random_seed = 13
-        status = solver.Solve(self.model)
+        solver.parameters.random_seed = self.random_seed
+        status = self._optimize(solver)
         self.last_status = status
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             self.good_status = status
@@ -1380,8 +1532,8 @@ class CoverageModel:
 
     def _solve_lexicographic(self) -> tuple[cp_model.CpSolver | None, list[dict]]:
         phases: list[dict] = []
-        objectives = ["worst", "gap", "coverage"]
-        if self.continuity_enabled:
+        objectives = [] if self.single_daily_contact else ["worst", "gap", "coverage"]
+        if self.continuity_enabled and (not self.intervals or self.intervals.continuations):
             objectives.append("starts")
         if self.fairness_enabled and self.fairness is not None:
             objectives.append("fairness")
@@ -1436,13 +1588,7 @@ class CoverageModel:
         max_coverage = max(1, minute_count * satellite_count * STEP_S)
         max_quality = max(1, minute_count * satellite_count * 1000)
         max_starts = max(1, minute_count * satellite_count)
-        max_option_data = max(
-            (
-                int(round(option.rate_mbps * STEP_S / 8.0))
-                for option in self.prepared.options.values()
-            ),
-            default=1,
-        )
+        max_option_data = self._max_rate_units
         max_data = max(
             1,
             minute_count * satellite_count * max_option_data * 3,
@@ -1500,8 +1646,8 @@ class CoverageModel:
         solver.parameters.num_search_workers = 2 if self.hours >= 24 else 4
         if self.seed_solver is not None:
             solver.parameters.max_presolve_iterations = 1
-        solver.parameters.random_seed = 13
-        status = solver.Solve(self.model)
+        solver.parameters.random_seed = self.random_seed
+        status = self._optimize(solver)
         self.last_status = status
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             self.good_status = status
@@ -1516,11 +1662,46 @@ class CoverageModel:
             }
         ]
 
+    def _maximize_average_quality(self, phases):
+        # Dinkelbach iteration with integer products. For a reference Q/T
+        # the sign of T*Q_new - Q*T_new tells whether the ratio improves.
+        last = self.ratio_seed
+        q, seconds = 0, 1
+        if last is not None:
+            q, seconds = last.value(self.quality_expr), last.value(self.coverage_expr)
+            self.model.add(self.quality_expr * seconds >= q * self.coverage_expr)
+            self.good_status = cp_model.FEASIBLE
+        for _ in range(16):
+            self.quality_reference = (q, seconds)
+            solver, status = self._run("mean_quality", limit=4 if self.optimizer_mode == "research" else 2)
+            step = {"objective": "mean_quality", "status": self.status_name(status),
+                    "time_s": round(solver.wall_time, 3)}
+            phases.append(step)
+            if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                step["fallback_to_previous_solution"] = True
+                return last, False
+            new_q = solver.value(self.quality_expr)
+            new_seconds = solver.value(self.coverage_expr)
+            gain = seconds * new_q - q * new_seconds
+            if gain < 0 and last is not None:
+                step["fallback_to_previous_solution"] = True
+                return last, False
+            last = solver
+            q, seconds = new_q, new_seconds
+            step["mean_quality"] = round(q * STEP_S / (1000 * seconds), 6)
+            if gain == 0 or status == cp_model.FEASIBLE:
+                break
+        else:
+            phases[-1]["status"] = "FEASIBLE"
+        # Prefer longer contact among plans with equal best mean quality.
+        self.model.add(self.quality_expr * seconds >= q * self.coverage_expr)
+        return last, True
+
     def _solve_epsilon(self) -> tuple[cp_model.CpSolver | None, list[dict]]:
         phases: list[dict] = []
         last_solver: cp_model.CpSolver | None = None
-        for objective in ("worst", "gap", "coverage"):
-            solver, status = self._run(objective)
+        for objective in (() if self.single_daily_contact else ("worst", "gap", "coverage")):
+            solver, status = self._run(objective, limit=3 if self.epsilon_slack else None)
             phases.append(
                 {
                     "objective": objective,
@@ -1548,14 +1729,20 @@ class CoverageModel:
                 phases[-1]["coverage_floor_only"] = True
             else:
                 self.model.Add(expression == value)
-        for objective in ("quality", "starts", "fairness", "data"):
+        objectives = ("quality", "starts", "fairness", "data")
+        if self.epsilon_slack:
+            last_solver, finished = self._maximize_average_quality(phases)
+            if not finished:
+                return last_solver, phases
+            objectives = ("coverage", "starts", "fairness", "data")
+        for objective in objectives:
             if objective == "fairness" and (not self.fairness_enabled or self.fairness is None):
                 continue
             if objective == "quality" and not self.quality_enabled:
                 continue
-            if objective == "starts" and not self.continuity_enabled:
+            if objective == "starts" and (not self.continuity_enabled or (self.intervals and not self.intervals.continuations)):
                 continue
-            solver, status = self._run(objective)
+            solver, status = self._run(objective, limit=3 if self.epsilon_slack else None)
             phases.append(
                 {
                     "objective": objective,
@@ -1571,6 +1758,7 @@ class CoverageModel:
             last_solver = solver
             value = int(round(solver.ObjectiveValue()))
             expression = {
+                "coverage": self.coverage_expr,
                 "fairness": self.fairness,
                 "quality": self.quality_expr,
                 "starts": self.start_expr + self.antenna_assignment_expr,
@@ -1584,20 +1772,21 @@ class CoverageModel:
         """Six objectives for the NSGA population, all minimised."""
         coverage_s = sum(solver.Value(variable) for variable in self.coverage.values())
         gap_s = sum(solver.Value(variable) for variable in self.gap.values())
-        scheduled_minutes = sum(solver.Value(variable) for variable in self.y.values())
-        starts = sum(solver.Value(variable) for variable in self.start_vars.values())
+        scheduled_minutes = coverage_s // STEP_S
+        starts = (solver.value(self.start_expr) if self.intervals else
+                  sum(solver.Value(variable) for variable in self.start_vars.values()))
         # The same switch indicators include changes after idle periods.
         switch_count = solver.value(self.start_expr) - starts
-        fairness = (
-            solver.Value(self.fairness) / 1000.0
-            if self.fairness_enabled and self.fairness is not None
-            else 0.5
-        )
+        fairness = min((
+            solver.value(self.coverage[k]) / (opportunities * STEP_S)
+            for k, opportunities in self.prepared.mode_opportunity.items()
+            if opportunities and k in self.coverage
+        ), default=1.) if self.fairness_enabled else 0.5
         quality = 0.0
         data = 0.0
-        for key, variable in self.x.items():
-            if not solver.Value(variable):
-                continue
+        selected = (self.intervals.selections(solver) if self.intervals else
+                    (key for key, variable in self.x.items() if solver.value(variable)))
+        for key in selected:
             option = self.prepared.options[key]
             satellite = self.prepared.satellite_by_id[key[0]]
             ka_weight, s_weight = link_priority_band_weights(satellite)
@@ -1623,16 +1812,39 @@ class CoverageModel:
         from pymoo.core.problem import ElementwiseProblem
         from pymoo.optimize import minimize
 
-        pop_size = 3 if self.hours >= 24 else 6
-        generations = 1 if self.hours >= 24 else 2
-        self.nsga_population = pop_size
-        self.nsga_generations = generations
-        evaluation_seconds = max(3.0, min(self.max_solver_seconds, 8.0))
-        # Keep the reference decode at the configured stage budget.  A hard
-        # 20-second cap was too aggressive for 24h+4h-continuity instances and
-        # could leave the population with no feasible seed at all.
-        base_seconds = self.max_solver_seconds
+        pop_size, generations = self.nsga_population, self.nsga_generations
+        # Daily demand is hard. Drop constant objectives from selection and
+        # place NSGA-III directions in the remaining objective space.
+        active = [4]
+        if not self.single_daily_contact:
+            active.extend([0, 1])
+        if self.quality_enabled:
+            active.append(2)
+        if self.fairness_enabled:
+            active.append(3)
+        if self.continuity_enabled and (not self.intervals or self.intervals.continuations):
+            active.append(5)
+        if len(active) < 2:
+            active.append(1)
+        active.sort()
+        self.evolution = {
+            "population": pop_size, "generations": generations, "completed_generations": 0,
+            "evaluations": 0, "feasible_evaluations": 0, "completed": False,
+            "reference_directions": pop_size if method == "nsga3" else 0,
+            "objectives": [["gap", "duration", "quality", "fairness", "data", "starts"][i] for i in active],
+            "trace": [],
+        }
+        evaluation_seconds = min(3.0 if self.intervals else 8.0, self.max_solver_seconds)
+        base_seconds = max(.05, self.max_solver_seconds / 4)
         self.nsga_cache = {}
+        archive = {}
+        evaluated_plans = {}
+        class BudgetExpired(Exception):
+            pass
+
+        def dominates(left, right):
+            return all(a <= b for a, b in zip(left, right)) and any(
+                a < b for a, b in zip(left, right))
 
         # A pure weighted decode can be harder for CP-SAT than the lexicographic
         # path under a long horizon.  Obtain one guaranteed feasible reference
@@ -1676,6 +1888,8 @@ class CoverageModel:
             self._set_hint(base_solver)
 
         def evaluate(x: Any) -> list[float]:
+            if self.deadline and monotonic() >= self.deadline:
+                raise BudgetExpired()
             key = tuple(int(round(float(value) * 1000)) for value in x)
             cached = self.nsga_cache.get(key)
             if cached is not None:
@@ -1699,50 +1913,76 @@ class CoverageModel:
                     "status": self.status_name(status),
                 }
                 return F
-            F = self._objective_vector_from_solver(solver)
-            self.nsga_cache[key] = {
-                "F": F,
-                "feasible": True,
-                "solver": solver,
-                "weights": weights,
-                "status": self.status_name(status),
-                "time_s": round(solver.WallTime(), 3),
-                "coefficients": dict(self.last_weighted_coefficients),
-                "objective_scale": self.last_weighted_scale,
-            }
+            if self.intervals:
+                signature = tuple(solver.value(v) for pair in self.intervals.windows.values() for v in pair)
+                signature += tuple(solver.value(v) for v in self.intervals.receivers.values())
+                if signature not in evaluated_plans:
+                    evaluated_plans[signature] = self._objective_vector_from_solver(solver)
+                F = evaluated_plans[signature]
+            else:
+                F = self._objective_vector_from_solver(solver)
+            self.evolution["feasible_evaluations"] += 1
+            self.nsga_cache[key] = {"F": F}
+            # Retain solvers only for distinct non-dominated results.
+            vector = tuple(F)
+            if vector not in archive and not any(dominates(v, vector) for v in archive):
+                for v in [v for v in archive if dominates(vector, v)]:
+                    del archive[v]
+                archive[vector] = {
+                    "F": F, "solver": solver, "weights": weights,
+                    "status": self.status_name(status), "time_s": round(solver.WallTime(), 3),
+                    "coefficients": dict(self.last_weighted_coefficients),
+                    "objective_scale": self.last_weighted_scale,
+                }
             return F
 
         class WeightProblem(ElementwiseProblem):
-            def __init__(self, evaluator) -> None:
-                super().__init__(n_var=6, n_obj=6, xl=0.0, xu=1.0)
-                self.evaluator = evaluator
+            def __init__(self):
+                super().__init__(n_var=6, n_obj=len(active), xl=0.0, xu=1.0)
 
-            def _evaluate(self, x, out, *args, **kwargs) -> None:
-                out["F"] = np.asarray(self.evaluator(x), dtype=float)
+            def _evaluate(self, x, out, *args, **kwargs):
+                result = evaluate(x)
+                out["F"] = np.asarray([result[i] for i in active], dtype=float)
 
         if method == "nsga3":
-            algorithm = NSGA3(
-                pop_size=pop_size,
-                ref_dirs=np.eye(6)[:pop_size],
-            )
+            # Maximin simplex sampling keeps the axes, centre and mixed
+            # preferences represented for arbitrary population sizes.
+            n = len(active)
+            rng = np.random.default_rng(self.random_seed)
+            points = rng.dirichlet(np.ones(n), size=pop_size * 12)
+            dirs = list(np.eye(n))
+            if len(dirs) < pop_size:
+                dirs.append(np.ones(n) / n)
+            distances = np.full(len(points), np.inf)
+            for v in dirs:
+                distances = np.minimum(distances, np.sum((points-v)**2, axis=1))
+            while len(dirs) < pop_size:
+                v = points[np.argmax(distances)]
+                dirs.append(v)
+                distances = np.minimum(distances, np.sum((points-v)**2, axis=1))
+            algorithm = NSGA3(pop_size=pop_size, ref_dirs=np.asarray(dirs))
         else:
             algorithm = NSGA2(pop_size=pop_size)
-        try:
-            minimize(
-                WeightProblem(evaluate),
-                algorithm,
-                ("n_gen", generations),
-                seed=13,
-                verbose=False,
-                save_history=False,
-            )
-        except Exception as exc:
-            # Keep the API usable if a pymoo version has a different signature.
-            return None, [{"objective": "nsga", "status": "ERROR", "error": str(exc)}]
 
-        feasible = [
-            entry for entry in self.nsga_cache.values() if entry.get("feasible")
-        ]
+        def completed_generation(algo):
+            self.evolution["completed_generations"] = int(algo.n_gen)
+            if self.optimizer_mode == "research":
+                self.evolution["trace"].append({
+                    "generation": int(algo.n_gen), "evaluations": len(self.nsga_cache),
+                    "frontier_size": len(archive),
+                    "best_quality": max((-v[2] for v in archive), default=None),
+                    "best_fairness": max((-v[3] for v in archive), default=None),
+                    "best_data_gb": max((-v[4] for v in archive), default=None),
+                })
+        try:
+            minimize(WeightProblem(), algorithm, ("n_gen", generations),
+                     seed=self.random_seed, callback=completed_generation,
+                     verbose=False, save_history=False)
+        except BudgetExpired:
+            pass
+        self.evolution.update(evaluations=len(self.nsga_cache), frontier_size=len(archive),
+                              completed=self.evolution["completed_generations"] == generations)
+        feasible = list(archive.values())
         if not feasible:
             if base_entry is not None:
                 return base_entry["solver"], [
@@ -1758,27 +1998,7 @@ class CoverageModel:
                     }
                 ]
             return None, [{"objective": "nsga_weighted", "status": "NO_FEASIBLE_PLAN"}]
-        unique: dict[tuple[float, ...], dict[str, Any]] = {}
-        for entry in feasible:
-            unique.setdefault(tuple(entry["F"]), entry)
-        entries = list(unique.values())
-
-        def dominates(left: list[float], right: list[float]) -> bool:
-            return all(a <= b for a, b in zip(left, right)) and any(
-                a < b for a, b in zip(left, right)
-            )
-
-        frontier = [
-            entry
-            for entry in entries
-            if not any(
-                dominates(other["F"], entry["F"])
-                for other in entries
-                if other is not entry
-            )
-        ]
-        if not frontier:
-            frontier = entries
+        frontier = feasible
         # Keep the frontier representative count bounded for API/UI payloads.
         frontier.sort(key=lambda entry: (entry["F"][0], entry["F"][1]))
         frontier = frontier[:6]
@@ -1827,8 +2047,10 @@ class CoverageModel:
         last_solver = None
         phases = []
         # Reuse the same base model and change only the weighted objective.
-        for weights in weight_sets:
-            solver, phase = self._solve_weighted(weights)
+        for index, weights in enumerate(weight_sets):
+            seconds = (max(.001, self.deadline - monotonic()) / (len(weight_sets) - index)
+                       if self.deadline else None)
+            solver, phase = self._solve_weighted(weights, max_time=seconds)
             phase_entry = {"objective": "pareto_weighted", "weights": weights, **phase[0]}
             phases.append(phase_entry)
             if phase[0]["status"] in {"OPTIMAL", "FEASIBLE"}:
@@ -1878,6 +2100,16 @@ class CoverageModel:
             )
         )
         status = status_override or self.status_name(self.good_status)
+        if self.coverage_phase:
+            phases = [self.coverage_phase, *phases]
+            if self.coverage_phase["status"] != "OPTIMAL":
+                complete = False
+            if self.method == "epsilon" and any(p.get("status") != "OPTIMAL" for p in phases):
+                complete = False
+        if self.method in {"nsga2", "nsga3"}:
+            # CP optimality for a weight vector cannot prove a global front.
+            status = "FEASIBLE"
+            complete = complete and bool(self.evolution and self.evolution["completed"])
         if not complete:
             status = "FEASIBLE"
         total_gap = 0
@@ -1888,12 +2120,19 @@ class CoverageModel:
         antenna_segments: list[dict] = []
         day_rows: list[dict] = []
 
-        selected_x: dict[tuple[str, str, str, int], bool] = {
-            key: bool(solver.Value(variable)) for key, variable in self.x.items()
-        }
-        selected_y: dict[tuple[str, int], bool] = {
-            key: bool(solver.Value(variable)) for key, variable in self.y.items()
-        }
+        if self.intervals:
+            if not self.intervals.complete_times:
+                complete = False
+                status = "FEASIBLE"
+            selected_x = dict.fromkeys(self.intervals.selections(solver), True)
+            selected_y = {}
+            for (sid, day), (left, right) in self.intervals.windows.items():
+                first, end = solver.value(left), solver.value(right)
+                for minute in range(*self.intervals.bounds[day]):
+                    selected_y[sid, minute] = first <= minute < end
+        else:
+            selected_x = {key: bool(solver.value(v)) for key, v in self.x.items()}
+            selected_y = {key: bool(solver.value(v)) for key, v in self.y.items()}
         selected_by_satellite_minute: dict[tuple[str, int], list[tuple[str, str]]] = defaultdict(list)
         selected_stations_by_satellite_minute: dict[tuple[str, int], set[str]] = defaultdict(set)
         for (satellite_id, antenna_id, band, minute), selected in selected_x.items():
@@ -2308,6 +2547,7 @@ class CoverageModel:
             "optimization_weights": plan_weights,
             "epsilon": self.epsilon,
             "min_station_dwell_s": self.min_station_dwell_s,
+            "single_daily_contact": self.single_daily_contact,
             "continuous_daily_requirement": self.continuous_daily_requirement,
             "max_station_switches_per_satellite_day": (
                 self.max_station_switches_per_satellite_day
@@ -2332,10 +2572,12 @@ class CoverageModel:
                 "high_elevation_enabled": self.high_elevation_enabled,
                 "continuity_enabled": self.continuity_enabled,
                 "allow_cross_station": self.allow_cross_station,
-                "random_seed": 13,
+                "optimizer_mode": self.optimizer_mode,
+                "random_seed": self.random_seed,
                 "population": self.nsga_population or None,
                 "generations": self.nsga_generations or None,
                 "min_station_dwell_s": self.min_station_dwell_s,
+                "single_daily_contact": self.single_daily_contact,
                 "continuous_daily_requirement": self.continuous_daily_requirement,
                 "max_station_switches_per_satellite_day": (
                     self.max_station_switches_per_satellite_day
@@ -2470,6 +2712,14 @@ class CoverageModel:
                 "status": status,
                 "phases": phases,
                 "max_time_s": self.max_solver_seconds,
+                "formulation": "daily_interval" if self.intervals else "minute",
+                "variables": len(self.model.proto.variables),
+                "constraints": len(self.model.proto.constraints),
+                "search_calls": self.solve_calls,
+                "endpoint_projections": self.intervals.projections if self.intervals else None,
+                "endpoint_search_complete": self.intervals.complete_times if self.intervals else None,
+                "turn_cuts": self.intervals.cuts if self.intervals else 0,
+                "daily_upper_bound_s": self.intervals.upper_by_day if self.intervals else {},
                 "objective_scale": (
                     objective_scale_override
                     if objective_scale_override is not None
@@ -2480,9 +2730,14 @@ class CoverageModel:
                     if coefficients_override is not None
                     else self.last_weighted_coefficients
                 ),
-                "random_seed": 13,
+                "optimizer_mode": self.optimizer_mode,
+                "random_seed": self.random_seed,
                 "population": self.nsga_population or None,
                 "generations": self.nsga_generations or None,
+                "evolution": self.evolution,
+                "epsilon_loss_s": (max(0, self.coverage_phase.get("value", 0) -
+                                       sum(row["coverage_s"] for row in satellite_rows))
+                                   if self.method == "epsilon" and self.coverage_phase else None),
                 "fairness_value": (
                     round(solver.Value(self.fairness) / 1000.0, 4)
                     if self.fairness is not None
@@ -2527,7 +2782,7 @@ def solve_link_coverage(
     weather_enabled: bool,
     weather_snapshot: dict | None,
     method: str = "lexicographic",
-    epsilon: float = 0.02,
+    epsilon: float = 0.0,
     min_link_duration_s: int = 300,
     max_solver_seconds: float = MAX_SOLVER_SECONDS,
     weights: dict[str, float] | None = None,
@@ -2543,13 +2798,20 @@ def solve_link_coverage(
     continuous_daily_requirement: bool = False,
     min_station_dwell_s: int = 300,
     max_station_switches_per_satellite_day: int | None = 4,
+    skip_coverage_phase: bool = False,
+    prepared: PreparedLinks | None = None,
+    duration_cache: dict | None = None,
+    optimizer_mode: str = "fast",
+    nsga_population: int | None = None,
+    nsga_generations: int | None = None,
+    random_seed: int = 13,
 ) -> dict:
     # The minute-indexed model grows with the horizon.  Keep the caller's
     # setting as a per-24h baseline so 48/72 hour plans do not starve the
     # first lexicographic stage at the same wall-clock limit as a one-day plan.
     horizon_scale = max(1.0, float(hours) / 24.0)
     effective_solver_seconds = min(120.0, float(max_solver_seconds) * horizon_scale)
-    prepared = prepare_links(
+    prepared = prepared or prepare_links(
         scene,
         planning_state=planning_state,
         resource_state=resource_state,
@@ -2587,6 +2849,10 @@ def solve_link_coverage(
         min_link_duration_s=min_link_duration_s,
         max_solver_seconds=effective_solver_seconds,
         baseline_max_solver_seconds=max_solver_seconds,
+        optimizer_mode=optimizer_mode,
+        nsga_population=nsga_population,
+        nsga_generations=nsga_generations,
+        random_seed=random_seed,
         weights=weights,
         daily_requirements=daily_requirements,
         high_elevation_requirements=high_elevation_requirements,
@@ -2602,5 +2868,7 @@ def solve_link_coverage(
         max_station_switches_per_satellite_day=(
             max_station_switches_per_satellite_day
         ),
+        skip_coverage_phase=skip_coverage_phase,
     )
+    model.duration_cache = duration_cache
     return model.solve()

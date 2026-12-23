@@ -364,7 +364,7 @@
             <section class="page-heading">
               <div>
                 <h2>智能调度</h2>
-                <p class="lede">按卫星每日最低建链需求，联合物理天线、地面站与链路质量进行持续覆盖优化。</p>
+                <p class="lede">每颗星每天只安排一段连续通信，至少 4 小时。满足最低要求后，优先延长全天总有效建链时长。</p>
               </div>
               <div class="heading-actions">
                 <button class="btn btn-ghost" id="history-btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>历史计划</button>
@@ -384,6 +384,10 @@
                   <span>叠加气象约束</span>
                 </label>
               </div>
+              <label class="control">求解模式<select id="optimizer-mode">
+                <option value="fast">工程快速模式</option>
+                <option value="research">科研实验模式</option>
+              </select></label>
               <label class="control">优化方法<select id="schedule-method">
                 <option value="lexicographic">词典序优化</option>
                 <option value="weighted_sum" selected>加权求和</option>
@@ -418,16 +422,21 @@
                   <label class="param-field">建链时长<input type="number" id="coverage-weight-coverage" min="0" max="100" step="1" value="25" /></label>
                   <label class="param-field">资源均衡<input type="number" id="coverage-weight-fairness" min="0" max="100" step="1" value="10" /></label>
                   <label class="param-field">链路质量<input type="number" id="coverage-weight-quality" min="0" max="100" step="1" value="10" /></label>
-                  <label class="param-field">连续建链<input type="number" id="coverage-weight-stability" min="0" max="100" step="1" value="15" /></label>
+                  <label class="param-field">天线稳定性<input type="number" id="coverage-weight-stability" min="0" max="100" step="1" value="15" /></label>
                   <label class="param-field">数传量<input type="number" id="coverage-weight-data" min="0" max="100" step="1" value="10" /></label>
                 </div>
                 <div class="method-param-group" id="epsilon-params" hidden>
-                  <span class="method-params-title">数据量约束</span>
-                  <label class="param-field">允许损失<input type="number" id="schedule-epsilon" min="0" max="50" step="1" value="5" />%</label>
+                  <span class="method-params-title">ε 约束</span>
+                  <label class="param-field">总建链时长允许损失<input type="number" id="schedule-epsilon" required min="0" max="10" step="0.1" value="0" />%</label>
                   <span class="method-param-hint" id="epsilon-hint"></span>
                 </div>
                 <div class="method-param-group" id="multi-params" hidden>
                   <span class="method-params-title" id="multi-title">多目标方案</span>
+                  <div id="nsga-settings" class="method-param-group" hidden>
+                    <label class="param-field">种群规模<input type="number" id="nsga-population" required min="6" max="128" step="1" value="6" /></label>
+                    <label class="param-field">迭代代数<input type="number" id="nsga-generations" required min="2" max="200" step="1" value="3" /></label>
+                    <label class="param-field">随机种子<input type="number" id="optimizer-seed" required min="0" max="2147483647" step="1" value="13" /></label>
+                  </div>
                   <span class="method-param-hint" id="multi-hint"></span>
                   <label class="param-field" id="frontier-field" hidden>前沿方案<select id="schedule-frontier"></select></label>
                 </div>
@@ -435,18 +444,15 @@
               <details class="advanced-params" id="schedule-advanced">
                 <summary>高级调度参数</summary>
                 <div class="method-params">
-                  <label class="param-field">建链时长容差<input type="number" id="coverage-epsilon" min="0" max="10" step="1" value="2" />%</label>
-                  <label class="param-field">最短单次建链<input type="number" id="min-link-duration" min="1" max="60" step="1" value="5" />分钟</label>
-                  <label class="param-field">24h基准阶段时限<input type="number" id="max-solver-seconds" min="1" max="120" step="1" value="60" />秒</label>
-                  <label class="param-field" title="同一天内，S 或任一路 Ka 换站都计入，临时断链不会清零。首次接入不计">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="20" step="1" value="4" />次（空=不限）</label>
+                  <label class="param-field" title="24、48、72 小时区间计划各阶段共享时限。通用逐分钟模型按天数放大，最高 120 秒。轨道与链路预处理、建模和保存另计。">求解时限<input type="number" id="max-solver-seconds" required min="1" max="120" step="1" value="60" />秒</label>
+                  <label class="param-field" title="仅允许保持 2Ka+1S 不中断的交接。首次接入不计">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="20" step="1" value="4" />次（空=不限）</label>
                   <label class="param-field" title="每颗星的每根天线、每个频段必须连续保持此时长，释放后也需间隔此时长才能接回。0 表示不限">单天线最短驻留<input type="number" id="min-station-dwell" required min="0" max="60" step="1" value="5" />分钟</label>
                   <label class="param-field"><input type="checkbox" id="coverage-quality-enabled" checked /> 链路质量优化</label>
                   <label class="param-field"><input type="checkbox" id="coverage-fairness-enabled" checked /> 资源均衡优化</label>
                   <label class="param-field"><input type="checkbox" id="coverage-high-elevation" checked /> 高仰角优选</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-continuity-enabled" checked /> 连续建链优化</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-continuous-daily" /> 每日最低需求连续4h（额外可分段）</label>
+                  <label class="param-field"><input type="checkbox" id="coverage-continuity-enabled" checked /> 减少天线切换</label>
                   <label class="param-field"><input type="checkbox" id="coverage-cross-station" checked /> 允许跨站联合接收</label>
-                  <span class="method-param-hint">最短单次建链约束整颗星的 2Ka+1S。单天线最短驻留分别约束每根天线的 Ka、S，断开后须等同样时长才能接回同一颗星的同一频段。</span>
+                  <span class="method-param-hint">全程须保持两路 Ka 和一路 S。建链或拆链耗时大于 0 的卫星，段内固定使用原天线。单天线驻留和重连间隔分别按频段计算。</span>
                 </div>
               </details>
             </section>
@@ -519,39 +525,22 @@
               <span id="replan-parent-label"></span>
               <button class="text-btn" id="replan-parent-clear" type="button">更换原计划</button>
             </div>
-            <section id="simulation-bar" class="simulation-bar panel" hidden>
-              <div class="simulation-head">
-                <div class="simulation-title">
-                  <strong>计划模拟执行</strong>
-                  <span class="simulation-tag">模拟执行进度，非真实遥测</span>
-                </div>
-                <span class="simulation-clock" id="simulation-time">--</span>
-              </div>
-              <div class="simulation-controls">
-                <button class="simulation-play" id="simulation-play" type="button" aria-label="播放模拟">▶</button>
-                <label class="simulation-speed-label">速度
-                  <select id="simulation-speed">
-                    <option value="1">1×</option>
-                    <option value="60">60×</option>
-                    <option value="600">600×</option>
-                    <option value="3600">3600×</option>
-                  </select>
-                </label>
-                <input id="simulation-range" type="range" min="0" max="1" step="60" value="0" aria-label="模拟时间轴" />
-                <span class="simulation-progress" id="simulation-progress"></span>
-                <button class="btn btn-ghost btn-sm" id="simulation-jump-event" type="button">跳到事件时刻</button>
-                <button class="btn btn-ghost btn-sm" id="simulation-reset" type="button">回到开始</button>
-              </div>
-            </section>
             <div id="replan-error" role="alert" hidden></div>
             <div id="replan-result" class="history-result" hidden></div>
             <div class="replan-layout">
               <section class="panel board">
                 <header class="board-head">
                   <h3><svg class="ico" aria-hidden="true"><use href="#i-bolt"/></svg>事件设置</h3>
+                  <label class="event-mode-select">方式
+                    <select id="event-input-mode">
+                      <option value="manual" selected>手动设置</option>
+                      <option value="auto">自动识别强天气</option>
+                    </select>
+                  </label>
                   <button type="button" class="text-btn" id="event-auto-fill-btn">自动识别强天气</button>
-                  <button type="reset" form="event-form" class="text-btn">重置</button>
+                  <button type="reset" form="event-form" class="text-btn" id="event-reset-btn">重置</button>
                 </header>
+                <label class="control freeze-field">冻结截止（北京时间）<input type="datetime-local" id="freeze-time" required disabled /></label>
                 <form id="event-form">
                   <label class="control">事件类型<select id="event-kind">
                     <option value="rain">强降雨</option><option value="gust">强阵风</option>
@@ -569,8 +558,11 @@
                   <label class="control">结束时间（北京时间）<input type="datetime-local" id="event-end" /></label>
                   <label class="control">备注<textarea id="event-note" rows="2" placeholder="选填"></textarea></label>
                 </form>
+                <p id="event-auto-mode-note" class="event-auto-hint" hidden>
+                  自动识别会扫描当前计划的天气快照，将识别到的全部强天气事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
+                </p>
                 <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
-                <p class="wx-note">模拟时间由上方时间轴控制；执行重排时，以当前模拟时间为已执行截止，此前的计划片段冻结，剩余任务进行局部重排。</p>
+                <p class="wx-note">冻结截止前的安排保持不变。重排沿用原计划的算法和参数，优先调整受影响的卫星。</p>
                 <div class="event-queue-box">
                   <div class="event-queue-head">
                     <strong>事件队列</strong>
@@ -581,6 +573,7 @@
                   </div>
                   <div class="event-queue-actions">
                     <button class="btn btn-ghost btn-sm" id="add-event-btn" type="button">＋ 添加事件</button>
+                    <button class="btn btn-ghost btn-sm" id="cancel-edit-btn" type="button" hidden>取消修改</button>
                     <button class="btn btn-ghost btn-sm" id="execute-queue-btn" type="button" disabled>执行队列</button>
                   </div>
                 </div>
@@ -588,11 +581,17 @@
               <div class="replan-results">
                 <section class="panel board preview">
                   <header class="board-head">
-                    <h3><svg class="ico" aria-hidden="true"><use href="#i-timeline"/></svg>计划时间轴</h3>
+                  <h3><svg class="ico" aria-hidden="true"><use href="#i-timeline"/></svg>计划时间轴</h3>
+                  <div class="heading-actions">
                     <div id="preview-mode" class="segmented" role="group" aria-label="计划时间轴">
-                  <button type="button" data-value="original" aria-pressed="true">原计划</button>
-                  <button type="button" data-value="updated" aria-pressed="false">重排预览</button>
-                </div>
+                      <button type="button" data-value="original" aria-pressed="true">原计划</button>
+                      <button type="button" data-value="updated" aria-pressed="false">重排预览</button>
+                    </div>
+                    <div id="preview-view" class="segmented" role="group" aria-label="动态计划视图">
+                      <button type="button" data-value="satellite" aria-pressed="true">卫星视图</button>
+                      <button type="button" data-value="antenna" aria-pressed="false">天线视图</button>
+                    </div>
+                  </div>
                   </header>
                   <div id="event-preview" class="blank" aria-live="polite"></div>
                 </section>
@@ -1444,7 +1443,7 @@
             <div class="form-grid three">
               <div class="field">
                 <label for="satellite-daily-hours">每日最低建链（小时）</label>
-                <input id="satellite-daily-hours" type="number" min="0" max="24" step="1" value="4" />
+                <input id="satellite-daily-hours" type="number" min="4" max="24" step="1" value="4" />
               </div>
               <div class="field">
                 <label for="satellite-daily-minutes">分钟</label>
@@ -1453,7 +1452,7 @@
               <div class="field field-check">
                 <span class="inline-note">
                   <span class="inline-note-mark">i</span>
-                  按北京时间自然日累计；最低需求是保障值，不是建链时间上限。
+                  每日连续建链至少 4 小时，可提高最低要求。额外时长只能延长同一段。
                 </span>
               </div>
             </div>
@@ -1467,7 +1466,7 @@
                 <input id="satellite-link-teardown" type="number" min="0" max="3600" step="1" value="0" required />
               </div>
               <div class="field field-check">
-                <span class="inline-note">任一耗时大于 0 时，换天线须先拆再建，两段耗时相加后向上取整到分钟，期间不计有效建链。均为 0 时允许无缝交接。</span>
+                <span class="inline-note">建链和拆链耗时不计入有效通信。任一耗时大于 0 时，连续段内不能更换天线。两项均为 0 时允许无缝交接。</span>
               </div>
             </div>
           </section>

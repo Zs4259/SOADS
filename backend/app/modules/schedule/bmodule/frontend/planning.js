@@ -164,8 +164,8 @@
       ),
       summaryCard(
         '建链方式',
-        '累计时长',
-        '同一卫星多面天线不重复计时，允许跨站与换站',
+        '每日单段',
+        '连续至少 4 小时，三路同时有效',
         ICONS.link,
         'green',
       ),
@@ -293,7 +293,7 @@
           <span class="eyebrow">每日建链需求</span>
           <h3>卫星建链配置</h3>
         </div>
-        <span class="badge badge-muted">累计时长</span>
+        <span class="badge badge-muted">每日单段 · 至少 4 小时</span>
       </div>
       <div class="planning-toolbar">
         <label class="control">搜索卫星
@@ -301,7 +301,7 @@
         </label>
         <div class="batch-demand">
           <span>批量设置启用卫星每日最低建链</span>
-          <input id="batch-demand-hours" type="number" min="0" max="24" step="1" value="4" aria-label="批量小时" />
+          <input id="batch-demand-hours" type="number" min="4" max="24" step="1" value="4" aria-label="批量小时" />
           <span>小时</span>
           <input id="batch-demand-minutes" type="number" min="0" max="59" step="1" value="0" aria-label="批量分钟" />
           <span>分钟</span>
@@ -309,7 +309,7 @@
         </div>
       </div>
       <div class="planning-note">
-        最低建链时间是保障值，不是上限。调度会在资源允许范围内尽可能延长有效建链时间。
+        按北京时间自然日安排，每颗星每天一段。调度先满足每颗星的连续时长要求，再尽量延长总有效建链时长。
       </div>
       <div id="satellite-demand-table"></div>
     `;
@@ -391,7 +391,7 @@
     setValue('satellite-tle-line1', satellite.tle_line1);
     setValue('satellite-tle-line2', satellite.tle_line2);
     setValue('satellite-notes', satellite.notes || '');
-    const total = Math.max(0, Number(satellite.daily_min_link_s) || 0);
+    const total = Math.max(14400, Number(satellite.daily_min_link_s) || 0);
     setValue('satellite-daily-hours', Math.floor(total / 3600));
     setValue('satellite-daily-minutes', Math.floor((total % 3600) / 60));
     setValue('satellite-link-setup', satellite.link_setup_s ?? 0);
@@ -418,6 +418,9 @@
       throw new Error(`${label}：小时不小于 0，分钟应在 0–59`);
     }
     const seconds = Math.round(hours * 3600 + minutes * 60);
+    if (['satellite-daily-hours', 'batch-demand-hours'].includes(hoursId) && seconds < 14400) {
+      throw new Error('每日连续建链时间至少为 4 小时');
+    }
     if (seconds > 86400) throw new Error(`${label}不能超过 24 小时`);
     return seconds;
   }

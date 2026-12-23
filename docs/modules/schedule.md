@@ -29,7 +29,7 @@
 | 站点与天线 | `#/resources` |
 | 卫星与建链 | `#/task-plan` |
 | 过境窗口 | `#/windows` |
-| 智能调度（覆盖模型 v2） | `#/schedule` |
+| 智能调度（每日单段连续建链 / 覆盖模型 v2） | `#/schedule` |
 | 动态重排 | `#/replan` |
 
 ## 入口接口（均位于 `/api/v1/schedule` 之下）
@@ -37,8 +37,8 @@
 - 资源：`GET /state`、`/health`、站点/天线 CRUD、维护区间 CRUD
 - 计划：`GET /planning/state`、卫星/每日建链需求/任务接口
 - 态势：`GET /orbit/scene`
-- 调度：`GET /schedule/weather`、`POST /schedule/weather/refresh`、`POST /schedule/solve`、`GET /schedule/current`
-- 历史：`GET /schedule/history` 及版本载入/重命名/删除
+- 调度：`GET /weather`、`POST /weather/refresh`、`GET /coverage-rules`、`POST /solve`、`GET /current`
+- 历史：`GET /history` 及版本载入/重命名/删除
 - 重排：`POST /replan/execute`
 
 ## 依赖与数据

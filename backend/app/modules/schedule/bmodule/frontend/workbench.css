@@ -335,6 +335,8 @@
 #window-dialog { width: min(500px, 94vw); flex-direction: column; }
 #window-detail .properties { margin-top: 0; }
 #window-detail .lede { font-size: 12px; }
+.freeze-field { padding: 14px 18px; border-top: 1px solid var(--line); }
+#event-form[hidden] { display: none; }
 #event-form { display: grid; gap: 16px; padding: 18px; border-top: 1px solid var(--line); }
 .preview { display: flex; flex-direction: column; }
 .preview .board-head { border-bottom: 1px solid var(--line); }
@@ -730,54 +732,15 @@
 .history-empty { padding: 28px 12px; text-align: center; color: #64748b; }
 .history-footer { align-items: center; gap: 9px; }
 .history-footer #history-selected-text { margin-right: auto; color: #64748b; font-size: 12px; }
-.simulation-bar {
-  display: grid;
-  gap: 10px;
-  margin: 12px 0;
-  padding: 13px 16px;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #fbfdff, #f4f8fd);
-}
-.simulation-bar[hidden] { display: none; }
-.simulation-head, .simulation-controls { display: flex; align-items: center; gap: 10px; }
-.simulation-title { display: flex; align-items: center; gap: 8px; }
-.simulation-title strong { color: #0f2a4a; }
-.simulation-tag {
-  border: 1px solid #bfdbfe;
-  border-radius: 999px;
-  padding: 2px 8px;
-  color: #1d4ed8;
-  background: #eff6ff;
-  font-size: 11px;
-}
-.simulation-clock { margin-left: auto; color: #0f2a4a; font-weight: 700; font-variant-numeric: tabular-nums; }
-.simulation-controls { flex-wrap: wrap; }
-.simulation-play {
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--primary);
-  color: #fff;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-.simulation-play:hover { filter: brightness(.94); }
-.simulation-speed-label { display: flex; align-items: center; gap: 6px; color: #475569; font-size: 12px; }
-.simulation-speed-label select { width: 76px; }
-#simulation-range { flex: 1; min-width: 220px; accent-color: var(--primary); }
-.simulation-progress { color: #475569; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.track .simulation-cursor {
+.track .actual-time-cursor {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 2px;
+  width: 0;
   margin-left: -1px;
-  z-index: 4;
-  background: #f97316;
-  box-shadow: 0 0 0 2px #fff8;
+  z-index: 5;
+  border-left: 2px dashed #b45309;
+  filter: drop-shadow(0 0 1px #fff);
   pointer-events: none;
 }
 .track .task-bar { overflow: hidden; }

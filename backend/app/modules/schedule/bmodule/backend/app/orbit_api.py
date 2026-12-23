@@ -237,7 +237,7 @@ def _satellite_station_visibility(
         if not antenna.enabled:
             continue
         allowed = antenna.allowed_satellite_ids
-        if allowed and satellite.id not in allowed:
+        if allowed and satellite.id not in allowed and satellite.code not in allowed:
             continue
 
         bands = []
@@ -303,6 +303,10 @@ def orbit_scene(
     planning: PlanningStore = Depends(get_planning_store),
     resources: ResourceStore = Depends(get_resource_store),
 ) -> dict:
+    return build_orbit_scene(start, hours, step_s, planning.state(), resources.state())
+
+
+def build_orbit_scene(start, hours, step_s, planning_state, resource_state, *, visibility_details=True):
     try:
         start_dt = _start_time(start)
     except ValueError as exc:
@@ -317,8 +321,6 @@ def orbit_scene(
         times.append(current)
         current += step
 
-    planning_state = planning.state()
-    resource_state = resources.state()
     satellites = planning_state.satellites
     stations = resource_state.stations
     antennas_by_station: dict[str, list] = {}
@@ -388,7 +390,8 @@ def orbit_scene(
             tracks.append(points)
 
     visibility = []
-    for satellite, points in zip(satellites, tracks):
+    # The link model computes its own radio windows from the tracks.
+    for satellite, points in (zip(satellites, tracks) if visibility_details else ()):
         for station_row in station_rows:
             item = _satellite_station_visibility(
                 satellite,
