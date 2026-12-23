@@ -1,0 +1,46 @@
+# 风险等级阈值（工程初值，必须按天线口径、链路预算和任务要求重新标定）
+# 等级：normal < watch < warning < severe；数据缺失为 unknown。
+rain_fade:
+  metric: precip_rate_mm_h
+  unit: mm/h
+  thresholds:
+    watch: 2.5
+    warning: 10.0
+    severe: 25.0
+
+antenna_wind:
+  metric: wind_gust_ms
+  unit: m/s
+  thresholds:
+    watch: 10.0
+    warning: 17.0
+    severe: 25.0
+
+seu:
+  metric: proton_flux_gt10mev_pfu
+  unit: pfu
+  thresholds:
+    watch: 10.0
+    warning: 100.0
+    severe: 1000.0
+
+charging:
+  metric: electron_flux_gt2mev_pfu
+  unit: pfu
+  thresholds:
+    watch: 1000.0
+    warning: 10000.0
+    severe: 100000.0
+
+geomagnetic:
+  kp:
+    thresholds:
+      watch: 5.0
+      warning: 7.0
+      severe: 8.0
+  # Dst 越负越严重，按 <= 判断
+  dst:
+    thresholds:
+      watch: -50.0
+      warning: -100.0
+      severe: -200.0

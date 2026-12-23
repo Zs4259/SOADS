@@ -356,8 +356,11 @@
             "type": "string"
           },
           "mode": {
-            "const": "rules",
             "default": "rules",
+            "enum": [
+              "rules",
+              "hybrid"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -3579,6 +3582,25 @@
         ]
       }
     },
+    "/api/v1/platform/assistant/brief/stream": {
+      "post": {
+        "operationId": "assistant_brief_stream_api_v1_platform_assistant_brief_stream_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "中文态势简报（SSE 流式：模板 + AI 短文）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
     "/api/v1/platform/assistant/capabilities": {
       "get": {
         "operationId": "assistant_capabilities_api_v1_platform_assistant_capabilities_get",
@@ -3636,6 +3658,45 @@
           }
         },
         "summary": "LLM 上下文问答（只读）",
+        "tags": [
+          "平台"
+        ]
+      }
+    },
+    "/api/v1/platform/assistant/chat/stream": {
+      "post": {
+        "operationId": "assistant_chat_stream_api_v1_platform_assistant_chat_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "LLM 上下文问答（SSE 流式，只读）",
         "tags": [
           "平台"
         ]

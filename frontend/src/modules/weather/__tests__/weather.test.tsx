@@ -96,6 +96,17 @@ describe("RadarMap", () => {
     expect(srcs.some((src) => src?.startsWith("/api/v1/weather/radar/basemap/"))).toBe(true);
   });
 
+  it("雷达瓦片加载失败（旧帧过期）时通知刷新帧列表", () => {
+    const onTileError = vi.fn();
+    render(<RadarMap markers={MARKERS} frames={LIVE_FRAMES} onTileError={onTileError} />);
+    const radarImgs = Array.from(document.querySelectorAll("img")).filter((img) =>
+      img.getAttribute("src")?.startsWith("/api/v1/weather/radar/tiles/"),
+    );
+    expect(radarImgs.length).toBeGreaterThan(0);
+    fireEvent.error(radarImgs[0]);
+    expect(onTileError).toHaveBeenCalled();
+  });
+
   it("无标记时显示空态", () => {
     render(<RadarMap markers={[]} frames={DEMO_FRAMES} />);
     expect(screen.getByText("暂无站点标记")).toBeInTheDocument();

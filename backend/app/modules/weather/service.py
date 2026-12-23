@@ -1,10 +1,10 @@
-"""气象态势 service：真实模式经 ENV Gateway（8101）取降雨/阵风/短临雨衰，demo_mode 返回确定性 fixture。
+"""气象态势 service：真实模式由后端进程内直连上游取降雨/阵风/短临雨衰，demo_mode 返回确定性 fixture。
 
-数据源（ENV Gateway，地址取平台配置 space_weather_service_url，默认 http://127.0.0.1:8101）：
-- 实况：POST /api/v1/weather/batch（kind=current，字段级混合，阵风由 field_sources 补齐）
-- 24h 预报：POST /api/v1/weather/batch（kind=forecast，sources=open_meteo，步长 60 min）
-- 短临 Ka 雨衰：GET /api/v1/risk/rain-forecast（ITU-R P.838/P.618，30 GHz，最长 6 h）
-- 雷达：与 ENV Gateway /dashboard 同源的 RainViewer 雷达帧/瓦片 + Esri 底图，由本模块后端代理（前端不直连外网）
+数据源（进程内复用 ENV Gateway 核心适配器，不依赖外部 8101 服务）：
+- 实况：彩云雷达实况 + Open-Meteo 补齐阵风/0°C 层（字段级合并，field_sources 记录来源）
+- 24h 预报：Open-Meteo（逐小时，含阵风；步长 60 min）
+- 短临 Ka 雨衰：ITU-R P.838/P.618 简化模型（30 GHz，最长 6 h，0°C 层取 Open-Meteo）
+- 雷达：RainViewer 雷达帧/瓦片 + Esri 深色底图，由本模块后端代理（前端不直连外网）
 """
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from app.contracts.visual import (
     MapSpec,
     YAxis,
 )
+from app.core import env_data
 from app.core.artifacts import artifact_store
 from app.core.catalog import get_catalog
 from app.core.config import REPO_ROOT, load_yaml
@@ -202,66 +203,8 @@ def _antenna_counts(station_id: str) -> schemas.AntennaCount:
     return schemas.AntennaCount(ka=ka, s=s_band, total=len(antennas))
 
 
-def _gateway_base(ctx: PlatformContext) -> str:
-    base = str(getattr(ctx.config, "space_weather_service_url", "") or "").rstrip("/")
-    if not base:
-        raise AppError(
-            "UPSTREAM_ERROR", 502, "上游数据源不可用",
-            "未配置 ENV Gateway 地址（SPACE_WEATHER_SERVICE_URL）", retryable=True,
-        )
-    return base
-
-
-def _gateway_json(
-    ctx: PlatformContext, method: str, url: str, *,
-    params: dict[str, Any] | None = None, body: dict[str, Any] | None = None,
-    timeout: float = 8.0, retries: int = 1,
-) -> dict[str, Any]:
-    """调用 ENV Gateway JSON 接口（超时/有限重试/降级为 AppError；错误信息不含完整 URL）。"""
-    last: Exception | None = None
-    for attempt in range(retries + 1):
-        try:
-            # trust_env=False：本机系统代理会把 127.0.0.1 的 ENV Gateway 请求也转发出去导致 502
-            with httpx.Client(timeout=timeout, headers={"User-Agent": UA}, trust_env=False) as client:
-                if method == "POST":
-                    resp = client.post(url, json=body)
-                else:
-                    resp = client.get(url, params=params)
-            if resp.status_code == 200:
-                payload = resp.json()
-                if isinstance(payload, dict):
-                    return payload
-                last = ValueError("响应结构不合法")
-            elif resp.status_code in (400, 422):
-                logger.warning("ENV Gateway 拒绝请求：%s status=%s", url.split("/api/")[-1], resp.status_code)
-                raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "ENV Gateway 拒绝了气象数据请求", retryable=False)
-            else:
-                last = RuntimeError(f"HTTP {resp.status_code}")
-        except AppError:
-            raise
-        except httpx.TimeoutException as exc:
-            last = exc
-            if attempt >= retries:
-                logger.warning("ENV Gateway 请求超时：%s", url.split("/api/")[-1])
-                raise AppError(
-                    "UPSTREAM_TIMEOUT", 504, "上游数据源超时",
-                    "ENV Gateway 气象数据请求超时，请稍后重试", retryable=True,
-                ) from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            last = exc
-            if isinstance(exc, httpx.ConnectError):
-                break  # 连接被拒绝/不可达，重试无意义，尽快降级
-        if attempt < retries:
-            time.sleep(0.3 * (attempt + 1))
-    logger.warning("ENV Gateway 请求失败：%s error=%s", url.split("/api/")[-1], type(last).__name__)
-    raise AppError(
-        "UPSTREAM_ERROR", 502, "上游数据源不可用",
-        "ENV Gateway 气象数据获取失败，请稍后重试", retryable=True,
-    )
-
-
 # --------------------------------------------------------------------------
-# 快照：演示 fixture / 真实 ENV Gateway 抓取 + 缓存
+# 快照：演示 fixture / 真实上游抓取 + 缓存
 # --------------------------------------------------------------------------
 
 def build_demo_snapshot(ctx: PlatformContext) -> dict[str, Any]:
@@ -343,87 +286,45 @@ def _clean_forecast(data: dict[str, Any], fallback_ts: datetime) -> dict[str, An
     }
 
 
-def _batch_items(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    data = (payload or {}).get("data")
-    return [it for it in data if isinstance(it, dict)] if isinstance(data, list) else []
-
-
 def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
-    """真实模式：并发调用 ENV Gateway 批查询（实况 + 24h 预报），失败抛 AppError。"""
-    cfg = load_weather_config()
+    """真实模式：进程内直连上游取实况 + 24h 预报（各站并发），失败抛 AppError。"""
     up = _upstream_cfg()
-    base = _gateway_base(ctx)
     stations = get_catalog().stations()
     if not stations:
         raise AppError("MODULE_UNAVAILABLE", 503, "主数据为空", "主数据中没有任何站点")
     now = ctx.now_utc
-    timeout = float(up.get("timeout_s", 8.0))
-    retries = int(up.get("retries", 1))
     hours = _forecast_hours()
     step = int(up.get("forecast_step_minutes", 60))
     sources = [s.strip() for s in str(up.get("forecast_sources", "open_meteo")).split(",") if s.strip()]
     pts = [{"id": st.id, "lat": st.lat_deg, "lon": st.lon_deg, "name": st.name} for st in stations]
-    url = base + "/api/v1/weather/batch"
-
-    def _current() -> dict[str, Any]:
-        return _gateway_json(
-            ctx, "POST", url,
-            body={"kind": "current", "points": pts, "fill_missing": True},
-            timeout=timeout, retries=retries,
-        )
-
-    def _forecast() -> dict[str, Any]:
-        return _gateway_json(
-            ctx, "POST", url,
-            body={
-                "kind": "forecast", "points": pts, "minutes": hours * 60,
-                "step_minutes": step, "sources": sources,
-            },
-            timeout=timeout, retries=retries,
-        )
+    bundle = env_data.get_env_service(ctx.config).weather_bundle(
+        pts, minutes=hours * 60, step_minutes=step, forecast_sources=sources
+    )
 
     warnings: list[str] = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_cur, f_fc = pool.submit(_current), pool.submit(_forecast)
-        cur_payload: dict[str, Any] | None = None
-        fc_payload: dict[str, Any] | None = None
-        cur_err: AppError | None = None
-        fc_err: AppError | None = None
-        try:
-            cur_payload = f_cur.result()
-        except AppError as exc:
-            cur_err = exc
-        try:
-            fc_payload = f_fc.result()
-        except AppError as exc:
-            fc_err = exc
-    if cur_payload is None and fc_payload is None:
-        raise cur_err or fc_err or AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "气象数据获取失败", retryable=True)
-    if cur_err is not None:
-        warnings.append(f"实况获取失败：{cur_err.detail}")
-    if fc_err is not None:
-        warnings.append(f"预报获取失败：{fc_err.detail}")
-
     cur_by_id: dict[str, dict[str, Any] | None] = {}
-    for item in _batch_items(cur_payload):
-        sid = str(item.get("id") or "")
-        if not sid:
-            continue
-        data = item.get("data")
-        cur_by_id[sid] = _clean_now(data, now) if isinstance(data, dict) and not item.get("error") else None
     fc_by_id: dict[str, dict[str, Any] | None] = {}
-    for item in _batch_items(fc_payload):
-        sid = str(item.get("id") or "")
-        if not sid:
-            continue
-        data = item.get("data")
-        fc_by_id[sid] = _clean_forecast(data, now) if isinstance(data, dict) and not item.get("error") else None
+    for st, cur, cur_err, fc, fc_err in zip(
+        stations,
+        bundle["current"],
+        bundle["current_errors"],
+        bundle["forecast"],
+        bundle["forecast_errors"],
+    ):
+        if cur is not None:
+            cur_by_id[st.id] = _clean_now(cur, now)
+        elif cur_err:
+            warnings.append(f"{st.name} 实况获取失败（{cur_err}）")
+        if fc is not None:
+            fc_by_id[st.id] = _clean_forecast(fc, now)
+        elif fc_err:
+            warnings.append(f"{st.name} 预报获取失败（{fc_err}）")
 
     stations_out: dict[str, Any] = {}
     for st in stations:
         cur = cur_by_id.get(st.id)
         fc = fc_by_id.get(st.id)
-        if cur is None and fc is None:
+        if cur is None and fc is None and not any(w.startswith(st.name) for w in warnings):
             warnings.append(f"{st.name}：无实况与预报数据")
         stations_out[st.id] = {"current": cur, "forecast": fc}
 
@@ -436,14 +337,11 @@ def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
         }
     )
     forecast_sources = sorted({f["source"] for f in fc_by_id.values() if f and f.get("source")})
-    degraded = bool(warnings) or bool(((cur_payload or {}).get("meta") or {}).get("degraded")) or bool(
-        ((fc_payload or {}).get("meta") or {}).get("degraded")
-    )
     return {
         "demo_mode": False,
         "generated_at_utc": to_utc_z(now),
         "as_of_utc": to_utc_z(now),
-        "degraded": degraded,
+        "degraded": bool(warnings),
         "warnings": warnings,
         "current_sources": current_sources,
         "gust_fill_sources": gust_sources,
@@ -454,7 +352,7 @@ def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
 
 
 def _cache_key(ctx: PlatformContext) -> str:
-    return f"{getattr(ctx.config, 'space_weather_service_url', '')}|{Path(ctx.config.data_dir)}"
+    return str(Path(ctx.config.data_dir))
 
 
 def _persist_path(ctx: PlatformContext) -> Path:
@@ -553,7 +451,7 @@ def _source_refs(ctx: PlatformContext, snapshot: dict[str, Any], stale: bool) ->
     if cur_sources:
         refs.append(
             SourceRef(
-                name=f"ENV Gateway 气象实况（{' / '.join(cur_sources)}）",
+                name=f"气象实况（{' / '.join(cur_sources)}）",
                 updated_at_utc=as_of,
                 stale=stale,
             )
@@ -562,7 +460,7 @@ def _source_refs(ctx: PlatformContext, snapshot: dict[str, Any], stale: bool) ->
     if fc_sources:
         refs.append(
             SourceRef(
-                name=f"ENV Gateway {_forecast_hours()}h 预报（{' / '.join(fc_sources)}）",
+                name=f"{_forecast_hours()}h 预报（{' / '.join(fc_sources)}）",
                 updated_at_utc=as_of,
                 stale=stale,
             )
@@ -663,7 +561,7 @@ def _map_spec(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schema
     return MapSpec(
         map_id="weather.station_status",
         title="地面站降雨与阵风态势",
-        subtitle=("示例数据（非真实观测）" if demo else f"ENV Gateway 实况 + {hours}h 预报峰值"),
+        subtitle=("示例数据（非真实观测）" if demo else f"后端直连上游实况 + {hours}h 预报峰值"),
         markers=markers,
         legend=[
             MapLegendItem(severity="info", label="正常"),
@@ -716,7 +614,7 @@ def _alerts(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.
                         f"{'预计' if from_forecast else '当前'}降雨率 {peak_rain:.2f} mm/h"
                         f"（关注≥{th.get('rain_rate_watch_mm_h', 2.5):g} / 警告≥{th.get('rain_rate_warning_mm_h', 10):g} / "
                         f"严重≥{th.get('rain_rate_critical_mm_h', 25):g} mm/h），Ka 频段雨衰风险升高。"
-                        f"数据来源：{'示例数据' if demo else 'ENV Gateway 气象实况与 24h 预报'}。"
+                        f"数据来源：{'示例数据' if demo else '后端直连上游气象实况与 24h 预报'}。"
                     ),
                     raised_at_utc=now,
                     valid_from_utc=now,
@@ -744,7 +642,7 @@ def _alerts(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.
             gust_src = st.gust_source_name or "—"
             gust_source_text = (
                 "示例数据" if demo
-                else f"ENV Gateway 气象实况（阵风 {gust_src}）与 24h 预报"
+                else f"后端直连上游气象实况（阵风 {gust_src}）与 24h 预报"
             )
             out.append(
                 Alert(
@@ -822,13 +720,13 @@ def _kpis(items: list[schemas.StationWeather], alerts: list[Alert]) -> list[KpiI
             key="forecast_max_gust", label=f"{hours}h 最大阵风（预报）",
             value=round(fc_gust, 1) if fc_gust is not None else None, unit="m/s",
             severity=gust_severity(fc_gust, th),
-            hint=f"{fcg_st.name}站 · ENV Gateway {hours}h 预报" if fcg_st else "无数据",
+            hint=f"{fcg_st.name}站 · {hours}h 预报" if fcg_st else "无数据",
         ),
         KpiItem(
             key="forecast_max_rain", label=f"{hours}h 最大降雨（预报）",
             value=round(fc_rain, 2) if fc_rain is not None else None, unit="mm/h",
             severity=rain_severity(fc_rain, th),
-            hint=f"{fcr_st.name}站 · ENV Gateway {hours}h 预报" if fcr_st else "无数据",
+            hint=f"{fcr_st.name}站 · {hours}h 预报" if fcr_st else "无数据",
         ),
         KpiItem(
             key="affected_stations", label="受影响站点（≥关注）",
@@ -938,7 +836,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
         subtitle = (
             f"{station.name}（{station.id}） · 示例数据"
             if demo
-            else f"{station.name}（{station.id}） · ENV Gateway {hours}h 预报（{src}）"
+            else f"{station.name}（{station.id}） · {hours}h 预报（{src}）"
         )
         if stale and not demo:
             subtitle += " · 上次结果"
@@ -959,23 +857,24 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
             raw_fade = fx.demo_rain_fade(station.id, t0, max(1, minutes // 60))
             subtitle = f"{station.name}（{station.id}） · 示例数据"
         else:
-            base = _gateway_base(ctx)
-            payload = _gateway_json(
-                ctx, "GET", base + "/api/v1/risk/rain-forecast",
-                params={
-                    "lat": station.lat_deg,
-                    "lon": station.lon_deg,
-                    "minutes": minutes,
-                    "step": step,
-                    "station_altitude_m_asl": station.alt_m if station.alt_m is not None else 0.0,
-                    "elevation_deg": float(up.get("rain_fade_elevation_deg", 30.0)),
-                    "frequencies": str(up.get("rain_fade_frequencies", "20,30")),
-                    "sources": str(up.get("rain_fade_sources", "open_meteo")),
-                },
-                timeout=float(up.get("timeout_s", 8.0)),
-                retries=int(up.get("retries", 1)),
+            freqs = [
+                float(x)
+                for x in str(up.get("rain_fade_frequencies", "20,30")).split(",")
+                if x.strip()
+            ]
+            fade_sources = [
+                x.strip() for x in str(up.get("rain_fade_sources", "open_meteo")).split(",") if x.strip()
+            ]
+            data = env_data.get_env_service(ctx.config).rain_forecast(
+                lat=station.lat_deg,
+                lon=station.lon_deg,
+                minutes=minutes,
+                step_minutes=step,
+                elevation_deg=float(up.get("rain_fade_elevation_deg", 30.0)),
+                frequencies_ghz=freqs,
+                station_altitude_m_asl=station.alt_m if station.alt_m is not None else 0.0,
+                sources=fade_sources,
             )
-            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
             raw_fade = []
             fade_warnings: list[str] = []
             for p in data.get("points") or []:
@@ -991,7 +890,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
                     if isinstance(w, str) and w and w not in fade_warnings:
                         fade_warnings.append(w)
                 raw_fade.append({"valid_at": p.get("valid_at"), "attenuation_db_30ghz": att})
-            subtitle = f"{station.name}（{station.id}） · ENV Gateway 短临雨衰（ITU-R P.838/P.618，30 GHz）"
+            subtitle = f"{station.name}（{station.id}） · 短临雨衰预报（ITU-R P.838/P.618，30 GHz）"
             if fade_warnings:
                 subtitle += " · " + "；".join(fade_warnings[:2])
         pts_raw = []
@@ -1190,13 +1089,37 @@ def get_basemap_tile(ctx: PlatformContext, z: int, x: int, y: int) -> tuple[byte
 # 产物、摘要与告警
 # --------------------------------------------------------------------------
 
+def _forecast_rain_fade_peak(station, raw: dict[str, Any]) -> tuple[float | None, datetime | None]:
+    """从快照 24h 预报逐小时点离线计算 Ka（30 GHz）雨衰峰值（ITU-R P.838/P.618，不访问网络）。"""
+    from app.vendor.envsvc.services.rain_attenuation import estimate_rain_attenuation
+
+    up = _upstream_cfg()
+    elevation = float(up.get("rain_fade_elevation_deg", 30.0))
+    forecast = raw.get("forecast") or {}
+    peak_db: float | None = None
+    peak_at: datetime | None = None
+    for point in forecast.get("points") or []:
+        valid_at = _dt(point.get("valid_at"))
+        rate = _num(point.get("precip_rate_mm_h"))
+        if valid_at is None or rate is None:
+            continue
+        result = estimate_rain_attenuation(
+            rain_rate_mm_h=rate,
+            rain_height_m_asl=_num(point.get("freezing_level_m_asl")),
+            station_altitude_m_asl=station.alt_m if station.alt_m is not None else 0.0,
+            elevation_deg=elevation,
+            frequencies_ghz=[30.0],
+            latitude=station.lat_deg,
+        )
+        band = result.bands[0] if result and result.bands else None
+        value = _num(getattr(band, "attenuation_db", None))
+        if value is not None and (peak_db is None or value > peak_db):
+            peak_db, peak_at = value, valid_at
+    return peak_db, peak_at
+
+
 def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.StationWeather]) -> None:
-    """写入站点气象风险清单产物 var/artifacts/weather/station_risk.json（首次聚合时写入）。"""
-    try:
-        if "station_risk" in artifact_store.list_names(MODULE_ID):
-            return
-    except Exception:  # noqa: BLE001 - 产物存储未就绪（测试局部调用）
-        return
+    """写入站点气象风险清单产物 var/artifacts/weather/station_risk.json（随快照刷新覆盖，供首页索引与 AI 上下文读取）。"""
     demo = bool(snapshot.get("demo_mode"))
     as_of = _dt(snapshot.get("as_of_utc")) or ctx.now_utc
     ordered = sorted(items, key=lambda s: -_SEV_RANK.get(s.severity, 0))
@@ -1208,17 +1131,28 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
         )
     else:
         summary_text = "各站点当前与预报均未达到关注阈值"
-    payload_items = [
-        {
-            "station_id": s.station_id,
-            "severity": s.severity,
-            "precip_rate_mm_h": s.precip_rate_mm_h,
-            "wind_gust_ms": s.wind_gust_ms,
-            "forecast_max_rain_mm_h": s.forecast_max_rain_mm_h,
-            "forecast_max_gust_ms": s.forecast_max_gust_ms,
-        }
-        for s in ordered
-    ]
+    stations_by_id = {st.id: st for st in get_catalog().stations()}
+    raw_stations = snapshot.get("stations") or {}
+    payload_items = []
+    for s in ordered:
+        station = stations_by_id.get(s.station_id)
+        raw = raw_stations.get(s.station_id) or {}
+        fade_db, fade_at = (
+            _forecast_rain_fade_peak(station, raw) if station is not None else (None, None)
+        )
+        payload_items.append(
+            {
+                "station_id": s.station_id,
+                "name": s.name,
+                "severity": s.severity,
+                "precip_rate_mm_h": s.precip_rate_mm_h,
+                "wind_gust_ms": s.wind_gust_ms,
+                "forecast_max_rain_mm_h": s.forecast_max_rain_mm_h,
+                "forecast_max_gust_ms": s.forecast_max_gust_ms,
+                "forecast_max_rain_fade_db": round(fade_db, 3) if fade_db is not None else None,
+                "forecast_max_rain_fade_at_utc": to_utc_z(fade_at) if fade_at is not None else None,
+            }
+        )
     try:
         artifact_store.write(
             MODULE_ID,
@@ -1227,7 +1161,12 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
                 "title": "站点气象风险清单" + ("（示例）" if demo else ""),
                 "as_of_utc": as_of,
                 "summary": summary_text,
-                "data": {"items": payload_items, "demo_mode": demo},
+                "data": {
+                    "items": payload_items,
+                    "forecast_window_hours": _forecast_hours(),
+                    "rain_fade_frequency_ghz": 30.0,
+                    "demo_mode": demo,
+                },
                 "sources": _source_refs(ctx, snapshot, stale=False),
             },
         )
@@ -1303,7 +1242,7 @@ def _summary_from_snapshot(
         Recommendation(
             text=(
                 "数据为示例 fixture。" if demo
-                else "气象数据来自 ENV Gateway（实况字段级混合 + Open-Meteo 24h 预报）；强降水短临以实测为准，阈值须按链路预算标定。"
+                else "气象数据由后端直连上游获取（彩云 / Open-Meteo 实况字段级混合 + Open-Meteo 24h 预报）；强降水短临以实测为准，阈值须按链路预算标定。"
             ),
             priority="low",
             refs=[],

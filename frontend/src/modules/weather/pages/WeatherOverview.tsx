@@ -114,7 +114,7 @@ export default function WeatherOverview() {
     <div style={{ display: "grid", gap: 16 }}>
       <PageHeader
         title="气象态势监测"
-        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（真实数据：ENV Gateway）"
+        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（后端直连上游：彩云 / Open-Meteo；雷达 RainViewer）"
         asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
           <Select
@@ -135,7 +135,7 @@ export default function WeatherOverview() {
       ) : null}
       {overviewQuery.data?.stale ? (
         <InfoBanner type="warning">
-          当前显示的是上次抓取结果（已陈旧）；ENV Gateway 暂不可用时保留历史结果。
+          当前显示的是上次抓取结果（已陈旧）；上游暂不可用时保留历史结果。
         </InfoBanner>
       ) : null}
       {overviewQuery.data?.degraded ? (
@@ -170,6 +170,10 @@ export default function WeatherOverview() {
                   frames={framesQuery.data}
                   selectedId={selectedId}
                   onSelect={(id) => patch({ station_id: id })}
+                  onTileError={() => {
+                    // RainViewer 帧约每 10 分钟轮换一次；旧帧过期返回 404 时刷新帧列表并回到最新帧
+                    void framesQuery.refetch();
+                  }}
                   height={380}
                 />
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
@@ -238,8 +242,8 @@ export default function WeatherOverview() {
                 {(spec) => <TimeSeriesChart spec={spec} />}
               </QueryState>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
-                降雨率/阵风为 ENV Gateway 24h 逐小时预报（Open-Meteo）；Ka 雨衰为 ENV Gateway 短临雨衰预报（ITU-R
-                P.838/P.618，30 GHz，最长 6h）；阈值线来自 config/modules/weather.yaml。
+                降雨率/阵风为 24h 逐小时预报（Open-Meteo）；Ka 雨衰为短临雨衰预报（ITU-R P.838/P.618，30 GHz，最长
+                6h）；阈值线来自 config/modules/weather.yaml。
               </div>
             </SectionCard>
           </>

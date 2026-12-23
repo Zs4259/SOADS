@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import logging
+from collections.abc import Iterator
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import StreamingResponse
 
 from app.contracts.assistant import (
     AssistantCapabilities,
@@ -13,7 +17,7 @@ from app.contracts.assistant import (
     ChatResponse,
 )
 from app.contracts.catalog import Catalog
-from app.contracts.common import Severity
+from app.contracts.common import ProblemDetails, Severity
 from app.contracts.platform import (
     AlertsResponse,
     EndpointInfo,
@@ -25,8 +29,11 @@ from app.contracts.platform import (
     PublicConfig,
 )
 from app.core import assistant as assistant_service
-from app.core.logging import recent_logs
+from app.core.errors import AppError
+from app.core.logging import get_trace_id, recent_logs
 from app.core.timeutil import now_utc
+
+logger = logging.getLogger("soads.platform")
 
 router = APIRouter()
 
@@ -148,3 +155,79 @@ def assistant_chat(payload: ChatRequest, request: Request) -> ChatResponse:
         artifacts=state.artifacts,
         now=now_utc(),
     )
+
+
+def _sse(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _sse_response(request: Request, events: Iterator[tuple[str, dict[str, Any]]]) -> StreamingResponse:
+    trace = get_trace_id(request)
+
+    def generate() -> Iterator[str]:
+        try:
+            for event, payload in events:
+                yield _sse(event, payload)
+        except AppError as exc:
+            problem = ProblemDetails(
+                code=exc.code,
+                title=exc.title,
+                status=exc.status,
+                detail=exc.detail,
+                trace_id=trace,
+                retryable=exc.retryable,
+                field_errors=[],
+            )
+            yield _sse("error", problem.model_dump(mode="json"))
+        except Exception:  # noqa: BLE001 - 流式响应中异常转为 error 事件
+            logger.error("助手流式响应异常 trace_id=%s", trace, exc_info=True)
+            problem = ProblemDetails(
+                code="INTERNAL_ERROR",
+                title="服务器内部错误",
+                status=500,
+                detail="生成过程发生未预期错误，请稍后重试或使用规则版简报",
+                trace_id=trace,
+                retryable=False,
+            )
+            yield _sse("error", problem.model_dump(mode="json"))
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/assistant/chat/stream", summary="LLM 上下文问答（SSE 流式，只读）")
+def assistant_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
+    state = request.app.state
+    if not state.config.llm_configured:
+        raise AppError(
+            "LLM_NOT_CONFIGURED",
+            503,
+            "未配置大模型",
+            "未配置 LLM_BASE_URL 或 LLM_MODEL，可使用规则版态势简报",
+            retryable=False,
+        )
+    snapshot = state.service.overview()
+    events = assistant_service.chat_stream_events(
+        question=payload.question,
+        snapshot=snapshot,
+        config=state.config,
+        artifacts=state.artifacts,
+        now=now_utc(),
+    )
+    return _sse_response(request, events)
+
+
+@router.post("/assistant/brief/stream", summary="中文态势简报（SSE 流式：模板 + AI 短文）")
+def assistant_brief_stream(request: Request) -> StreamingResponse:
+    state = request.app.state
+    snapshot = state.service.overview()
+    events = assistant_service.brief_stream_events(
+        snapshot=snapshot,
+        config=state.config,
+        artifacts=state.artifacts,
+        now=now_utc(),
+    )
+    return _sse_response(request, events)

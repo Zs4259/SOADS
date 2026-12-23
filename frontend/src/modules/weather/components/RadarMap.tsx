@@ -77,12 +77,14 @@ export function RadarMap({
   frames,
   selectedId,
   onSelect,
+  onTileError,
   height = 420,
 }: {
   markers: MapMarker[];
   frames?: RadarFrames;
   selectedId?: string;
   onSelect?: (stationId: string) => void;
+  onTileError?: () => void;
   height?: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -230,6 +232,7 @@ export function RadarMap({
             src={tile.radar}
             alt=""
             draggable={false}
+            onError={onTileError}
             style={{
               position: "absolute",
               left: tile.left,

@@ -1,7 +1,7 @@
 """空间天气接入与标准化（纯计算返回 bundle，不落盘）。
 
-实时快照主源：前期 ENV Gateway（base_url 来自平台配置/环境变量）；
-历史日值：GFZ Kp/ap/Ap/SN/F10.7；事件：NOAA SWPC / NASA DONKI。
+实时快照主源：SOADS 进程内空间天气适配器（NOAA SWPC / NASA DONKI，gateway_override 传入；保留 base_url 兼容旧调用）；
+历史日值：GFZ Kp/ap/Ap/SN/F10.7；事件补充：NOAA SWPC GOES / NASA DONKI。
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ NOAA_F107_URL = "https://services.swpc.noaa.gov/json/f107_cm_flux.json"
 NOAA_KP_URL = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"
 NOAA_XRAY_URL = "https://services.swpc.noaa.gov/json/goes/primary/xrays-1-day.json"
 NOAA_FLARES_URL = "https://services.swpc.noaa.gov/json/goes/primary/xray-flares-7-day.json"
-DONKI_BASE = "https://ccmc.gsfc.nasa.gov/DONKI-API/get"
+DONKI_BASE = "https://api.nasa.gov/DONKI"
 
 
 def storm_level(kp_max: float | None) -> str:
@@ -209,13 +209,21 @@ def fetch_gateway(base_url: str, now: datetime, timeout: float = 10.0) -> dict:
     return {"current": current, "events": events, "history": history, "provenance": prov}
 
 
-def run(cfg: dict, cache_dir, base_url: str, now: datetime) -> dict:
-    """获取并标准化空间天气；返回 bundle（含 daily_all 供衰减分析/缓存）。"""
+def run(cfg: dict, cache_dir, base_url: str, now: datetime,
+        gateway_override: dict | None = None) -> dict:
+    """获取并标准化空间天气；返回 bundle（含 daily_all 供衰减分析/缓存）。
+
+    gateway_override: 进程内适配器传入的 {source_name, current:{data,meta}, events, history}。
+    """
     cache_dir = cache_dir
     start = cfg.get("analysis_start_date", "2023-01-01")
     events_days = int(cfg.get("events_days", 30))
-    gw = fetch_gateway(base_url, now, timeout=float(cfg.get("gateway_timeout_s", 10.0)))
-    provenance = [{"name": "ENV Gateway", "status": "ok" if (gw["current"] or {}).get("data") else "failed",
+    if gateway_override is not None:
+        gw = gateway_override
+    else:
+        gw = fetch_gateway(base_url, now, timeout=float(cfg.get("gateway_timeout_s", 10.0)))
+    provenance = [{"name": gw.get("source_name") or "ENV Gateway",
+                   "status": "ok" if (gw["current"] or {}).get("data") else "failed",
                    "fetched_at": iso_z(now)}]
 
     daily = [r for r in parse_gfz(_gfz_text(cache_dir, now)) if r["date"] >= start]
@@ -261,7 +269,7 @@ def run(cfg: dict, cache_dir, base_url: str, now: datetime) -> dict:
         current["gateway_stale"] = bool(meta.get("stale", False))
     else:
         current["degraded"] = True
-        current["warnings"].append("ENV Gateway 不可达，使用历史/直连降级数据")
+        current["warnings"].append("空间天气实时上游不可达，使用历史/直连降级数据")
         current["alerts"] = dedupe_alerts(gw["events"] or [])
     if noaa_f107 and noaa_f107.get("latest"):
         current["f107_sfu"] = noaa_f107["latest"]["flux"]
@@ -281,9 +289,11 @@ def run(cfg: dict, cache_dir, base_url: str, now: datetime) -> dict:
     donki = {"flares": [], "cmes": []}
     for kind, parser, key in (("FLR", parse_donki_flr, "flares"), ("CME", parse_donki_cme, "cmes")):
         try:
-            r = http_get(f"{DONKI_BASE}/{kind}",
-                         params={"startDate": start_d.isoformat(), "endDate": end_d.isoformat()},
-                         timeout=25.0, retries=1)
+            donki_params = {"startDate": start_d.isoformat(), "endDate": end_d.isoformat()}
+            api_key = str(cfg.get("donki_api_key") or "").strip()
+            if api_key:
+                donki_params["api_key"] = api_key
+            r = http_get(f"{DONKI_BASE}/{kind}", params=donki_params, timeout=25.0, retries=1)
             items = r.json()
             donki[key] = parser(items if isinstance(items, list) else [])
             provenance.append({"name": f"NASA DONKI {kind}", "status": "ok"})

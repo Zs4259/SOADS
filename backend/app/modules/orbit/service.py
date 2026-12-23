@@ -17,6 +17,7 @@ from app.contracts.alert import Alert
 from app.contracts.common import EntityRef, KpiItem, Severity, SourceRef, TimeWindow
 from app.contracts.summary import Finding, Recommendation, SituationSummary
 from app.contracts.visual import ChartAnnotation, ChartPoint, ChartSeries, ChartSpec, YAxis
+from app.core import env_data
 from app.core.artifacts import artifact_store
 from app.core.config import REPO_ROOT, load_yaml
 from app.core.errors import AppError
@@ -245,12 +246,11 @@ def _result_path(ctx: PlatformContext) -> Path:
 
 
 def compute_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
-    """真实模式：调用上游（ENV Gateway + GFZ/NOAA/DONKI + CelesTrak）并运行算法。失败抛 Upstream* 由外层映射。"""
+    """真实模式：进程内空间天气适配器（SWPC/DONKI）+ GFZ/NOAA + CelesTrak 编目并运行算法，不依赖外部 8101。"""
     cfg = load_orbit_config()
     now = ctx.now_utc
     cache_dir = _result_dir(ctx) / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    base_url = getattr(ctx.config, "space_weather_service_url", "") or "http://127.0.0.1:8001"
 
     primaries: list[dict[str, Any]] = []
     for p in (cfg.get("satellites", {}) or {}).get("primaries", []) or []:
@@ -269,10 +269,16 @@ def compute_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
     if not primaries:
         raise UpstreamError("未配置主星")
 
-    upstream = cfg.get("upstream", {}) or {}
     sw_cfg = dict(cfg.get("space_weather", {}) or {})
-    sw_cfg["gateway_timeout_s"] = float(upstream.get("timeout_s", 10.0))
-    sw_bundle = cw_sw.run(sw_cfg, cache_dir, base_url, now)
+    sw_cfg["donki_api_key"] = ctx.config.donki_api_key
+    space = env_data.get_env_service(ctx.config).space_current_and_events(limit=20)
+    space_override = {
+        "source_name": "进程内空间天气适配器（SWPC/DONKI）",
+        "current": {"data": space.get("current"), "meta": space.get("meta") or {}},
+        "events": space.get("events") or [],
+        "history": [],
+    }
+    sw_bundle = cw_sw.run(sw_cfg, cache_dir, "", now, gateway_override=space_override)
 
     catalog_cfg = dict(cfg.get("catalog", {}) or {})
     catalog, statuses = cw_ephemeris.load_catalog(catalog_cfg, cache_dir)
@@ -436,12 +442,7 @@ def get_cached_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool] | N
 
 
 def _write_artifact(ctx: PlatformContext, snapshot: dict[str, Any]) -> None:
-    """写一份代表产物（最近一次轨道预警结果摘要）。"""
-    try:
-        if "orbit_snapshot" in artifact_store.list_names(MODULE_ID):
-            return
-    except Exception:  # noqa: BLE001 - 产物存储未就绪（如测试局部调用）
-        pass
+    """写一份代表产物（最近一次轨道预警结果摘要；随快照刷新覆盖）。"""
     cfg = load_orbit_config()
     events = snapshot.get("screening", {}).get("events", []) or []
     alert_n = sum(1 for e in events if e.get("level") != "blue")
@@ -472,7 +473,7 @@ def _source_refs(ctx: PlatformContext, cfg: dict[str, Any], snapshot: dict[str, 
     cur = snapshot.get("space_weather", {}).get("current", {}) or {}
     obs = _as_utc(cur.get("observed_at"), as_of)
     return [
-        SourceRef(name="ENV Gateway 空间天气", updated_at_utc=obs, stale=bool(cur.get("gateway_stale"))),
+        SourceRef(name="空间天气实况（SWPC/DONKI）", updated_at_utc=obs, stale=bool(cur.get("gateway_stale"))),
         SourceRef(name="GFZ Kp/ap/F10.7 日值", updated_at_utc=as_of, stale=False),
         SourceRef(name="CelesTrak GP/SGP4", updated_at_utc=as_of, stale=False),
     ]
@@ -573,7 +574,7 @@ def _space_weather_panel(cfg: dict[str, Any], snapshot: dict[str, Any], ctx: Pla
             severity=sev_map.get(str(a.get("severity", "info")).lower(), "info"),
             start_utc=_as_utc(a.get("issued_at"), as_of),
             detail=str(a.get("message") or "")[:200] or None,
-            source_name="示例数据" if demo else "ENV Gateway 预警",
+            source_name="示例数据" if demo else "SWPC 预警",
         ))
     for i, st in enumerate((ev.get("geomagnetic_storms_gfz_1y") or [])[:3]):
         scale = str(st.get("scale", "G0"))
@@ -957,6 +958,7 @@ def build_summary_for_ctx(ctx: PlatformContext) -> SituationSummary:
             reason="尚无轨道预警计算结果",
         )
     snapshot, stale = cached
+    _write_artifact(ctx, snapshot)
     demo = bool(snapshot.get("demo_mode"))
     days = _default_window_days(cfg)
     start = ctx.now_utc

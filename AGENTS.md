@@ -20,7 +20,8 @@
 - 前端：React 18.3 + TypeScript 5 + Vite 5、React Router 6、TanStack Query 5、openapi-fetch、
   openapi-typescript、Ant Design 5（深色主题）+ @ant-design/icons、ECharts 5、dayjs(utc)、react-markdown；
   测试 Vitest + @testing-library/react + jsdom。
-- 不用：Tailwind、lucide-react、Redux/Zustand、axios、SQLite、SSE、openai SDK、APScheduler、微前端、登录系统。
+- 不用：Tailwind、lucide-react、Redux/Zustand、axios、SQLite、openai SDK、APScheduler、微前端、登录系统；
+  SSE 仅用于 AI 助手流式端点（`/assistant/chat/stream`、`/assistant/brief/stream`，见 `docs/底座设计规格.md` 第 9 章）。
 - 模块 ID 固定：`weather`（气象态势）、`schedule`（多星调度）、`orbit`（轨道预警）。
 
 ## 命令
@@ -53,7 +54,7 @@
 - 外部数据：只在后端 service 调用；设置超时/重试/降级；错误抛 `AppError`；不打印密钥、完整上游 URL、Authorization。
 - 演示数据：fixture 只在 `demo_mode` 使用并在页面/摘要标注"示例数据"；生产路径禁止假数据；
   演示基准时刻 `2026-12-21T01:00:00Z`；禁止硬编码站点/卫星列表（从主数据取）。
-- AI：只读；上下文只来自 `summary.json`、有效告警与产物摘要；不新增写操作；没有 LLM 配置时规则版简报必须可用。
+- AI：只读；模型固定本地 Ollama + Qwen3-4B（OpenAI 兼容接口，httpx 直连，不引入 openai SDK）；上下文只来自 `summary.json`、有效告警、产物摘要与小体量产物 data（每产物 ≤1600 字符，不含大表）；不新增写操作；没有 LLM 配置时规则版简报必须可用。
 - 不新增依赖、不升级大版本；不删除或跳过测试；不关闭校验、不硬编码数据或吞异常来让检查通过。
 
 ## 工作方式

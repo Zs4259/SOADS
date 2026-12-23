@@ -29,19 +29,19 @@
 | 数据 | 来源 | 用途 |
 |---|---|---|
 | 主星 TLE | `backend/app/modules/orbit/data/tle_59705.txt`、`tle_59706.txt`（用户提供，智慧天网一号 01A/01B；缺失时按 NORAD 查 CelesTrak GP） | SGP4 外推与接近筛查主星 |
-| 实时空间天气 | 前期 ENV Gateway `http://127.0.0.1:8101`（地址读平台配置 `space_weather_service_url`，可被环境变量 `SPACE_WEATHER_SERVICE_URL` 覆盖）：`/api/v1/space-weather/current`、`/events`、`/probe/space/timeseries` | 当前 Kp/Dst/X 射线/质子/太阳风、预警事件 |
+| 实时空间天气 | 进程内空间天气适配器（`app/core/env_data.py` 复用 `app/vendor/envsvc` 的 NOAA SWPC + NASA DONKI 适配器，直连上游；**不依赖外部 8101 服务**；DONKI 使用 `.env` 的 `DONKI_API_KEY`） | 当前 Kp/Dst/X 射线/质子/电子/太阳风/Bz、预警事件（CME/耀斑/磁暴） |
 | 历史空间天气日值 | GFZ `Kp_ap_Ap_SN_F107_since_1932.txt`（CC BY 4.0） | F10.7/Kp/Ap、地磁暴案例与图表标注 |
-| 空间天气事件 | NOAA SWPC（F10.7、GOES 耀斑）、NASA DONKI（FLR/CME，近 30 天） | 事件卡片 |
+| 空间天气历史/事件补充 | GFZ 日值、NOAA SWPC（F10.7、GOES 耀斑）、NASA DONKI（FLR/CME，近 30 天，`api.nasa.gov/DONKI`） | 事件卡片与历史衰减分析 |
 | 轨道编目 | CelesTrak GP `gp.php?GROUP=<19 个公开群组>&FORMAT=json`（`active`、`gnss` 等，同目标取较新 EPOCH） | 接近筛查次星；CelesTrak 在本机对 Python TLS 会重置握手，保留 curl 兜底 |
 | 历史 TLE 快照 | Bill-Gray/tles 公开镜像（16 期，2023-01→2026-05）+ CelesTrak 当前 GP | 区间衰减率与高度曲线 |
 | 外部验证（离线） | CelesTrak SOCRATES Plus、NASA CARA `Pc2D_Foster.m` 官方 Omitron 用例 | 校验记录写入 `docs`/测试；不参与运行期请求 |
 
 - 真实模式缓存与输出写 `ctx.config.data_dir/orbit/`（`backend/var/orbit/`：`last_snapshot.json` 与 `cache/`），不写源码目录、不提交 Git。
-- 产物：`artifact_store.write("orbit", "orbit_snapshot", …)` 写最近一次结果摘要。
+- 产物：`artifact_store.write("orbit", "orbit_snapshot", …)` 随快照刷新覆盖写最近一次结果摘要。
 
 ## 算法与假设
 
-1. **空间天气标准化**：GFZ 日值（Kp 8×3h、Ap、F10.7obs/adj、81 天滑动均值）→ G 级映射（Kp 5→G1 … 9→G5）；ENV Gateway 实时快照与预警去重；NOAA/DONKI 事件。
+1. **空间天气标准化**：GFZ 日值（Kp 8×3h、Ap、F10.7obs/adj、81 天滑动均值）→ G 级映射（Kp 5→G1 … 9→G5）；进程内 SWPC/DONKI 实时快照与预警去重；NOAA/DONKI 事件。
 2. **轨道衰减（LEO 参考样本）**：`n=MEAN_MOTION×2π/86400`，`a=(μ/n²)^(1/3)`（μ=398600.4418 km³/s²），`h=a−6378.137 km`；相邻 TLE 快照区间 `decay_rate=−(a_end−a_start)/Δt`（km/day，正值=衰减）；`decay_rate<−0.2 km/day` 标记疑似机动并排除出相关统计；与区间 F10.7/Ap 做 Pearson/Spearman 相关（仅统计相关、非因果）。当前主星 01A/01B 为 MEO（约 2 万 km），大气阻力衰减可忽略；其高度曲线见演示数据/真实快照序列。
 3. **接近预警**：SGP4 WGS-72 TEME；`now` 只取 `ctx.now_utc()`；窗口 `[now, now+window_days]`；epoch 年龄 ≤30 天 + 近/远地点高度壳层 ±80 km 过滤；60 s 网格同时刻距离粗筛（搜索半径 = 阈值+16 km/s×30 s=485 km）；10 分钟同对聚类 + 精确下界剪枝；`minimize_scalar(method="bounded")` 精求 TCA；同对 10 分钟内去重。**这是 TLE/SGP4 距离初筛，不是碰撞概率预警**。
 4. **分级与映射（配置驱动）**：最小距离 `<1 km` 严重 `red→critical`；`1–3 km` 警告 `orange→warning`；`3–5 km` 关注 `yellow→watch`；`5–25 km` 监测 `blue→info`；`≤5 km` 为告警阈值（与 SOCRATES 一致）。

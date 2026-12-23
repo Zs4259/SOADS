@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_timeout_s: float = 30.0
     strict_modules: bool = False
+    # 上游数据源密钥（进程内直连上游；不填则彩云/和风/ DONKI 自动跳过，Open-Meteo/SWPC/GFZ/CelesTrak 免密钥）
+    caiyun_token: str = ""
+    qweather_key: str = ""
+    qweather_host: str = ""
+    donki_api_key: str = ""
 
     @field_validator("satops_demo_mode", mode="before")
     @classmethod
@@ -90,6 +95,10 @@ class PlatformConfig(BaseModel):
     llm_model: str = ""
     llm_timeout_s: float = 30.0
     strict_modules: bool = False
+    caiyun_token: str = Field(default="", repr=False)
+    qweather_key: str = Field(default="", repr=False)
+    qweather_host: str = ""
+    donki_api_key: str = Field(default="", repr=False)
 
     @field_validator("demo_as_of_utc", mode="before")
     @classmethod
@@ -185,6 +194,10 @@ def load_config(root: Path = REPO_ROOT, settings: Settings | None = None) -> Pla
             env=settings.satops_env,
             weather_service_url=settings.weather_service_url,
             space_weather_service_url=settings.space_weather_service_url,
+            caiyun_token=settings.caiyun_token.strip(),
+            qweather_key=settings.qweather_key.strip(),
+            qweather_host=settings.qweather_host.strip(),
+            donki_api_key=settings.donki_api_key.strip(),
             llm_base_url=settings.llm_base_url.strip(),
             llm_api_key=settings.llm_api_key,
             llm_model=settings.llm_model.strip(),

@@ -140,7 +140,7 @@ def test_chat_builds_request_with_context_and_system_prompt(tmp_path, monkeypatc
     assert call["headers"]["Authorization"] == f"Bearer {SECRET_KEY}"
     payload = call["json"]
     assert payload["model"] == "test-model"
-    assert payload["temperature"] == 0
+    assert payload["temperature"] == 0.3
     assert payload["stream"] is False
     system_msg = payload["messages"][0]
     user_msg = payload["messages"][1]

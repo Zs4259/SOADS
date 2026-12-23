@@ -350,14 +350,20 @@ def test_error_format_request_id_and_unhandled_exception(demo_config, tmp_path):
     assert "ProblemDetails" in spec["components"]["schemas"]
 
 
-def test_non_demo_mode_degrades_gracefully(tmp_path):
-    # 指向不可达的 ENV Gateway 端口：真实模式上游失败应给出 502 且平台概览降级
-    cfg = make_config(
-        tmp_path,
-        demo_mode=False,
-        demo_as_of_utc=None,
-        space_weather_service_url="http://127.0.0.1:1",
-    )
+def test_non_demo_mode_degrades_gracefully(tmp_path, monkeypatch):
+    # 真实模式下上游全部不可用：应给出 502 且平台概览降级（不触网）
+    from app.core import env_data
+    from app.core.errors import AppError
+
+    class _DownEnv:
+        def weather_bundle(self, *args, **kwargs):
+            raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "环境数据上游获取失败，请稍后重试", retryable=True)
+
+        def rain_forecast(self, *args, **kwargs):
+            raise AppError("UPSTREAM_ERROR", 502, "上游数据源不可用", "环境数据上游获取失败，请稍后重试", retryable=True)
+
+    monkeypatch.setattr(env_data, "get_env_service", lambda config: _DownEnv())
+    cfg = make_config(tmp_path, demo_mode=False, demo_as_of_utc=None)
     app = create_app(cfg, dist_dir=tmp_path / "no_dist")
     client = TestClient(app)
 
@@ -368,7 +374,7 @@ def test_non_demo_mode_degrades_gracefully(tmp_path):
     resp = client.get("/api/v1/weather/overview")
     body = assert_problem(resp, 502, "UPSTREAM_ERROR")
     assert body["retryable"] is True
-    assert "ENV Gateway" in body["detail"] or "气象数据" in body["detail"]
+    assert "上游" in body["detail"]
     assert_problem(client.get("/api/v1/weather/series"), 502, "UPSTREAM_ERROR")
 
     overview = client.get("/api/v1/platform/overview").json()

@@ -1,4 +1,4 @@
-"""AI 助手契约：能力、规则版简报、LLM 问答。"""
+"""AI 助手契约：能力、规则版/模板+AI 简报、LLM 问答。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class AssistantCapabilities(BaseModel):
 
 
 class BriefResponse(BaseModel):
-    mode: Literal["rules"] = "rules"
+    mode: Literal["rules", "hybrid"] = "rules"
     markdown: str
     generated_at_utc: UtcDateTime
     as_of_utc: UtcDateTime

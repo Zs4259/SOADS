@@ -1,0 +1,99 @@
+# 数据源路由与缓存策略
+#
+# 当前阶段（P1）只有 Open-Meteo（气象）与 NOAA SWPC（空间天气）。
+# 接入彩云/和风后，把 cn_order 改成 [caiyun, qweather, open_meteo] 即可，
+# 业务代码不需要改动。
+
+weather:
+  # 海外/默认顺序
+  default_order:
+    - open_meteo
+  # 中国区域顺序：彩云实况 → 和风 → Open-Meteo。
+  # 彩云/和风不提供阵风/0°C 层，由 fill_missing_from 补齐。
+  cn_order:
+    - caiyun
+    - qweather
+    - open_meteo
+  # 主源缺字段时，从这些源补齐（当前只补阵风/0°C 层）
+  fill_missing_from:
+    - open_meteo
+  fill_missing_fields:
+    - wind_gust_ms
+    - freezing_level_m_asl
+  # 后台 watchlist 只预取免费源，避免消耗彩云/和风额度
+  watchlist_sources:
+    - open_meteo
+  # [min_lat, min_lon, max_lat, max_lon]，仅用于原型区域路由
+  cn_bbox: [18.0, 73.0, 54.0, 136.0]
+  ttl_s:
+    current: 600
+    forecast: 1800
+  max_stale_s:
+    current: 7200
+    forecast: 7200
+
+space:
+  # 当前通量仍以 SWPC 为主；DONKI 只参与 /space-weather/events 合并
+  order:
+    - swpc
+  ttl_s: 300
+  max_stale_s: 86400
+  # 没有 "Valid Until" 字段的 ALERT/WATCH，只保留最近 24 小时的
+  alert_max_age_s: 86400
+  # DONKI CME/notifications/GST 回看天数
+  donki_lookback_days: 7
+
+cache:
+  # 经纬度缓存键保留 3 位小数（约 100 m）
+  latlon_precision: 3
+  negative_ttl_s: 30
+
+rate_limits:
+  open_meteo:
+    rate_per_s: 5.0
+    capacity: 10
+  swpc:
+    rate_per_s: 5.0
+    capacity: 10
+  donki:
+    # NASA 免费 Key 有小时/日限流；低频事件查询足够
+    rate_per_s: 0.2
+    capacity: 1
+  # 彩云免费账号实测比文档更严格：容量 1、0.5 次/秒，避免瞬时并发 429
+  caiyun:
+    rate_per_s: 0.5
+    capacity: 1
+  qweather:
+    rate_per_s: 1.0
+    capacity: 1
+  # 免费官方源：低频拨测即可，不要并发压测
+  met_norway:
+    rate_per_s: 1.0
+    capacity: 2
+  brightsky:
+    rate_per_s: 1.0
+    capacity: 2
+  jma:
+    rate_per_s: 1.0
+    capacity: 2
+  nws:
+    rate_per_s: 1.0
+    capacity: 2
+
+# 每日调用预算：达到 daily_limit - reserve 后自动跳过并回退到 Open-Meteo。
+# 彩云约 500/天；和风约 1000/天。实际以控制台配额为准，可随时改。
+budgets:
+  caiyun:
+    daily_limit: 500
+    reserve: 150
+  qweather:
+    daily_limit: 1000
+    reserve: 300
+
+# 后台预取点位：拨测点、常用地面站。任意经纬度仍走按需拉取。
+watchlist:
+  - {name: Kashgar, lat: 39.50, lon: 75.90}
+  - {name: Shanghai, lat: 30.8997, lon: 121.9367}
+  - {name: Zhangying, lat: 38.0565, lon: 114.3715}
+  - {name: Xian, lat: 34.3416, lon: 108.9398}
+  - {name: Jiamusi, lat: 46.7998, lon: 130.3189}
