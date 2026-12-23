@@ -27,10 +27,14 @@ export function useWeatherOverview(refreshMs = 60_000) {
 }
 
 /** 站点趋势（ChartSpec 单 Y 轴）：降雨率 mm/h、阵风 m/s 或 Ka 雨衰 dB。 */
-export function useWeatherSeries(stationId: string | undefined, metric: WeatherMetric) {
+export function useWeatherSeries(
+  stationId: string | undefined,
+  metric: WeatherMetric,
+  enabled = true,
+) {
   return useQuery({
     queryKey: ["weather", "series", stationId ?? "", metric],
-    enabled: Boolean(stationId),
+    enabled: Boolean(stationId) && enabled,
     queryFn: async () => {
       try {
         return await unwrap(

@@ -18,6 +18,7 @@ import { useAlerts } from "@/platform/api/hooks";
 import { useRadarFrames, useWeatherOverview, useWeatherSeries, type WeatherMetric } from "../api";
 import type { StationWeather } from "../api";
 import { RadarMap } from "../components/RadarMap";
+import { buildStationKpis } from "../kpis";
 
 const METRIC_OPTIONS: { label: string; value: WeatherMetric }[] = [
   { label: "降雨率 mm/h", value: "rain_rate" },
@@ -42,7 +43,21 @@ export default function WeatherOverview() {
   const selected =
     stations.find((s) => s.station_id === ctx.stationId) ?? stations[0] ?? undefined;
   const selectedId = selected?.station_id;
-  const seriesQuery = useWeatherSeries(selectedId, metric);
+  const rainSeriesQuery = useWeatherSeries(selectedId, "rain_rate");
+  const gustSeriesQuery = useWeatherSeries(selectedId, "wind_gust");
+  const fadeSeriesQuery = useWeatherSeries(selectedId, "rain_fade", metric === "rain_fade");
+  const seriesQuery =
+    metric === "rain_rate" ? rainSeriesQuery : metric === "wind_gust" ? gustSeriesQuery : fadeSeriesQuery;
+  const stationKpis = useMemo(
+    () =>
+      buildStationKpis(
+        overviewQuery.data?.kpis ?? [],
+        selected,
+        rainSeriesQuery.data,
+        gustSeriesQuery.data,
+      ),
+    [overviewQuery.data?.kpis, selected, rainSeriesQuery.data, gustSeriesQuery.data],
+  );
 
   const stationOptions = useMemo(
     () =>
@@ -147,7 +162,7 @@ export default function WeatherOverview() {
       <QueryState query={overviewQuery} isEmpty={(d) => (d.stations ?? []).length === 0} emptyText="暂无站点气象数据">
         {(data) => (
           <>
-            <KpiRow items={data.kpis ?? []} />
+            <KpiRow items={stationKpis} />
             <div
               style={{
                 display: "grid",
