@@ -237,7 +237,7 @@ def test_weather_overview_endpoint_demo(client):
 
 
 def test_weather_series_endpoint(client):
-    for metric, unit, count in (("rain_rate", "mm/h", 24), ("wind_gust", "m/s", 24), ("rain_fade", "dB", 6)):
+    for metric, unit, count in (("rain_rate", "mm/h", 72), ("wind_gust", "m/s", 72), ("rain_fade", "dB", 6)):
         resp = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": metric})
         assert resp.status_code == 200, metric
         body = resp.json()

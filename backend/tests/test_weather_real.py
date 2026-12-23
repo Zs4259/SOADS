@@ -167,7 +167,7 @@ def test_real_mode_overview_series_and_platform_alerts(tmp_path, monkeypatch):
     series = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_rate"}).json()
     assert len(series["series"][0]["points"]) == 24
     assert series["series"][0]["points"][3]["value"] == 14.0
-    assert "24h 预报（open_meteo）" in series["subtitle"]
+    assert "72h 预报（open_meteo）" in series["subtitle"]
     assert series["annotations"][0]["label"].startswith("峰值 14.0")
 
     fade = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_fade"}).json()

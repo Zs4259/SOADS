@@ -4,11 +4,13 @@
 # antenna_wind watch 10 / warning 17 / severe 25 m/s），非最终运控标准，须按链路预算与天线规程标定后调整。
 weather:
   demo_note: "示例数据，非真实观测或预报"
-  forecast_hours: 24
+  forecast_hours: 24            # 概览 KPI、峰值表、告警使用的时间窗
+  forecast_horizon_hours: 72    # 趋势/序列的最长预报取数窗口（页面可选 24/48/72h）
   upstream:
     cache_ttl_s: 300        # 结果缓存（秒）
     stale_after_s: 1800     # 超过该时长标记为陈旧
     forecast_step_minutes: 60
+    forecast_timeout_s: 15.0
     current_sources: "open_meteo"    # 实况固定使用 Open-Meteo
     forecast_sources: "open_meteo"   # 24h 预报固定使用 Open-Meteo
     rain_fade_minutes: 360      # 短临雨衰预报最长 6 h

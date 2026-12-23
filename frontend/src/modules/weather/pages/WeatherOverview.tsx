@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Segmented, Select } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -14,11 +14,13 @@ import {
 } from "@/platform/ui";
 import { TimeSeriesChart } from "@/platform/charts";
 import { usePatchContext, usePlatformContext } from "@/platform/context";
+import { nowUtc, toIsoZ } from "@/platform/utils/time";
 import { useAlerts } from "@/platform/api/hooks";
 import { useRadarFrames, useWeatherOverview, useWeatherSeries, type WeatherMetric } from "../api";
 import type { StationWeather } from "../api";
 import { RadarMap } from "../components/RadarMap";
 import { buildStationKpis } from "../kpis";
+import { resolveTrendWindow, TREND_WINDOWS, windowChartSpec } from "../trend";
 
 const METRIC_OPTIONS: { label: string; value: WeatherMetric }[] = [
   { label: "降雨率 mm/h", value: "rain_rate" },
@@ -48,6 +50,24 @@ export default function WeatherOverview() {
   const fadeSeriesQuery = useWeatherSeries(selectedId, "rain_fade", metric === "rain_fade");
   const seriesQuery =
     metric === "rain_rate" ? rainSeriesQuery : metric === "wind_gust" ? gustSeriesQuery : fadeSeriesQuery;
+  const trendWindow = useMemo(
+    () => resolveTrendWindow(ctx.startUtc, ctx.endUtc, nowUtc().valueOf()),
+    [ctx.startUtc, ctx.endUtc],
+  );
+  const applyTrendWindow = (hours: number) => {
+    const start = nowUtc();
+    patch({ start_utc: toIsoZ(start), end_utc: toIsoZ(start.add(hours, "hour")) });
+  };
+  useEffect(() => {
+    if (!trendWindow.fromContext) applyTrendWindow(24);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const windowedSeries = useMemo(() => {
+    const spec = seriesQuery.data;
+    if (!spec) return undefined;
+    if (metric === "rain_fade") return spec;
+    return windowChartSpec(spec, trendWindow.startMs, trendWindow.endMs, trendWindow.hours);
+  }, [seriesQuery.data, metric, trendWindow.startMs, trendWindow.endMs, trendWindow.hours]);
   const stationKpis = useMemo(
     () =>
       buildStationKpis(
@@ -132,15 +152,23 @@ export default function WeatherOverview() {
         subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（站点来自调度中心；实况/预报来自 Open-Meteo；雷达 RainViewer）"
         asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
-          <Select
-            allowClear
-            placeholder="选择站点"
-            style={{ minWidth: 190 }}
-            options={stationOptions}
-            value={ctx.stationId}
-            onChange={(value) => patch({ station_id: value ?? null })}
-            aria-label="选择站点"
-          />
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <Segmented
+              options={TREND_WINDOWS.map((hours) => ({ label: `${hours}h`, value: hours }))}
+              value={trendWindow.hours}
+              onChange={(value) => applyTrendWindow(Number(value))}
+              aria-label="趋势时间窗"
+            />
+            <Select
+              allowClear
+              placeholder="选择站点"
+              style={{ minWidth: 190 }}
+              options={stationOptions}
+              value={ctx.stationId}
+              onChange={(value) => patch({ station_id: value ?? null })}
+              aria-label="选择站点"
+            />
+          </div>
         }
       />
       {overviewQuery.data?.demo_mode ? (
@@ -251,14 +279,19 @@ export default function WeatherOverview() {
             >
               <QueryState
                 query={seriesQuery}
-                isEmpty={(d) => (d.series ?? []).every((s) => (s.points ?? []).length === 0)}
+                isEmpty={(d) =>
+                  (windowedSeries?.series ?? d.series ?? []).every(
+                    (s) => (s.points ?? []).length === 0,
+                  )
+                }
                 emptyText="暂无趋势数据"
               >
-                {(spec) => <TimeSeriesChart spec={spec} />}
+                {(spec) => <TimeSeriesChart spec={windowedSeries ?? spec} />}
               </QueryState>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
-                降雨率/阵风为 24h 逐小时预报（Open-Meteo）；Ka 雨衰为短临雨衰预报（ITU-R P.838/P.618，30 GHz，最长
-                6h）；阈值线来自 config/modules/weather.yaml。
+                降雨率/阵风为未来 24~72 小时逐小时预报（Open-Meteo，页头可切换 24/48/72h 时间窗）；Ka
+                雨衰为短临雨衰预报（ITU-R P.838/P.618，30 GHz，最长 6h）；阈值线来自
+                config/modules/weather.yaml。
               </div>
             </SectionCard>
           </>

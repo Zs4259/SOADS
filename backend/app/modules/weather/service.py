@@ -45,6 +45,7 @@ from app.core.module import PlatformContext
 from app.core.timeutil import parse_utc, to_utc_z
 
 from . import schemas
+from . import open_meteo_forecast
 from . import station_source
 from .fixtures import demo_fixtures as fx
 
@@ -128,6 +129,15 @@ def _forecast_hours() -> int:
     return int(load_weather_config().get("forecast_hours", 24))
 
 
+def _forecast_horizon_hours() -> int:
+    """趋势预报的最长取数窗口（默认 72h）；概览/告警仍只看 forecast_hours。"""
+    try:
+        value = int(load_weather_config().get("forecast_horizon_hours", 72))
+    except (TypeError, ValueError):
+        value = 72
+    return max(_forecast_hours(), min(168, value))
+
+
 # --------------------------------------------------------------------------
 # 小工具
 # --------------------------------------------------------------------------
@@ -207,7 +217,7 @@ def _antenna_counts(station: station_source.WeatherStation) -> schemas.AntennaCo
 
 def build_demo_snapshot(ctx: PlatformContext) -> dict[str, Any]:
     t0 = ctx.now_utc.replace(minute=0, second=0, microsecond=0)
-    hours = _forecast_hours()
+    hours = _forecast_horizon_hours()
     stations: dict[str, Any] = {}
     for st in station_source.list_stations(ctx):
         stations[st.id] = {
@@ -292,6 +302,7 @@ def _open_meteo_bundle(
     step_minutes: int,
     current_sources: list[str],
     forecast_sources: list[str],
+    now: datetime | None = None,
     timeout: float = 40.0,
 ) -> dict[str, Any]:
     """按指定数据源抓取实况 + 预报。
@@ -314,20 +325,6 @@ def _open_meteo_bundle(
         env_data.GeoPoint(lat=float(p["lat"]), lon=float(p["lon"]), name=p.get("name"))
         for p in pts
     ]
-    coros = [
-        weather.get_current(gp, sources=current_sources or None, fill_missing=False)
-        for gp in gps
-    ] + [
-        weather.get_forecast(
-            gp,
-            minutes=int(minutes),
-            step_minutes=int(step_minutes),
-            sources=forecast_sources or None,
-        )
-        for gp in gps
-    ]
-    results = gather(coros, timeout)
-    count = len(gps)
 
     def _split(items: list[Any]) -> tuple[list[dict[str, Any] | None], list[str | None]]:
         data: list[dict[str, Any] | None] = []
@@ -342,10 +339,38 @@ def _open_meteo_bundle(
                 errors.append(None)
         return data, errors
 
-    current, current_errors = _split(results[:count])
-    forecast, forecast_errors = _split(results[count:])
+    current_coros = [
+        weather.get_current(gp, sources=current_sources or None, fill_missing=False)
+        for gp in gps
+    ]
+    count = len(gps)
+    if minutes > 48 * 60 and now is not None:
+        # 底座 Open-Meteo 适配器只取 2 天，72h 趋势由模块自己的取数链路补齐。
+        current_results = gather(current_coros, timeout)
+        current, current_errors = _split(current_results)
+        forecast, forecast_errors = open_meteo_forecast.fetch_hourly_forecasts(
+            pts,
+            now=now,
+            horizon_hours=max(1, round(minutes / 60)),
+            timeout_s=float(_upstream_cfg().get("forecast_timeout_s", 15.0)),
+        )
+        failures: list[Any] = list(current_results)
+    else:
+        coros = current_coros + [
+            weather.get_forecast(
+                gp,
+                minutes=int(minutes),
+                step_minutes=int(step_minutes),
+                sources=forecast_sources or None,
+            )
+            for gp in gps
+        ]
+        results = gather(coros, timeout)
+        current, current_errors = _split(results[:count])
+        forecast, forecast_errors = _split(results[count:])
+        failures = results
     if all(item is None for item in current) and all(item is None for item in forecast):
-        first = next((item for item in results if isinstance(item, BaseException)), None)
+        first = next((item for item in failures if isinstance(item, BaseException)), None)
         if first is not None and hasattr(env_data, "_app_error"):
             raise env_data._app_error(first)
         raise AppError(
@@ -366,7 +391,7 @@ def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
     if not stations:
         raise AppError("MODULE_UNAVAILABLE", 503, "站点为空", "站点数据中没有任何站点")
     now = ctx.now_utc
-    hours = _forecast_hours()
+    hours = _forecast_horizon_hours()
     step = int(up.get("forecast_step_minutes", 60))
     current_sources = [
         s.strip() for s in str(up.get("current_sources", "open_meteo")).split(",") if s.strip()
@@ -382,6 +407,7 @@ def fetch_real_snapshot(ctx: PlatformContext) -> dict[str, Any]:
         step_minutes=step,
         current_sources=current_sources,
         forecast_sources=forecast_sources,
+        now=now,
     )
 
     warnings: list[str] = []
@@ -562,6 +588,7 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
         rain = _num(cur.get("precip_rate_mm_h"))
         gust = _num(cur.get("wind_gust_ms"))
         fc_points = fc.get("points") or []
+        fc_cutoff = ctx.now_utc + timedelta(hours=_forecast_hours())
 
         def _peak(field: str) -> tuple[float | None, datetime | None]:
             best_v: float | None = None
@@ -569,7 +596,7 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
             for p in fc_points:
                 v = _num(p.get(field))
                 t = _dt(p.get("valid_at"))
-                if v is None or t is None:
+                if v is None or t is None or t > fc_cutoff:
                     continue
                 if best_v is None or v > best_v:
                     best_v, best_t = v, t
@@ -878,7 +905,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
     cfg = load_weather_config()
     th = thresholds()
     up = _upstream_cfg()
-    hours = _forecast_hours()
+    horizon_hours = _forecast_horizon_hours()
     if metric in ("rain_rate", "wind_gust"):
         snapshot, stale = get_snapshot(ctx)
         demo = bool(snapshot.get("demo_mode"))
@@ -892,7 +919,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
                 pts_raw.append((t, _num(p.get(field))))
         points = _clean_points(pts_raw)
         if metric == "rain_rate":
-            title = f"未来{hours}小时降雨率预报"
+            title = f"未来{horizon_hours}小时降雨率预报"
             y_axis = YAxis(label="降雨率", unit="mm/h")
             chart_thresholds = [
                 ChartThreshold(value=th.get("rain_rate_watch_mm_h", 2.5), label="关注", severity="watch"),
@@ -902,7 +929,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
             series_label = "降雨率"
             sev_of = lambda v: rain_severity(v, th)  # noqa: E731
         else:
-            title = f"未来{hours}小时阵风预报"
+            title = f"未来{horizon_hours}小时阵风预报"
             y_axis = YAxis(label="阵风", unit="m/s")
             chart_thresholds = [
                 ChartThreshold(value=th.get("wind_gust_watch_ms", 10.0), label="关注", severity="watch"),
@@ -920,7 +947,7 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
         subtitle = (
             f"{station.name}（{station.id}） · 示例数据"
             if demo
-            else f"{station.name}（{station.id}） · {hours}h 预报（{src}）"
+            else f"{station.name}（{station.id}） · {horizon_hours}h 预报（{src}）"
         )
         if stale and not demo:
             subtitle += " · 上次结果"
@@ -1173,19 +1200,22 @@ def get_basemap_tile(ctx: PlatformContext, z: int, x: int, y: int) -> tuple[byte
 # 产物、摘要与告警
 # --------------------------------------------------------------------------
 
-def _forecast_rain_fade_peak(station, raw: dict[str, Any]) -> tuple[float | None, datetime | None]:
+def _forecast_rain_fade_peak(
+    ctx: PlatformContext, station, raw: dict[str, Any]
+) -> tuple[float | None, datetime | None]:
     """从快照 24h 预报逐小时点离线计算 Ka（30 GHz）雨衰峰值（ITU-R P.838/P.618，不访问网络）。"""
     from app.vendor.envsvc.services.rain_attenuation import estimate_rain_attenuation
 
     up = _upstream_cfg()
     elevation = float(up.get("rain_fade_elevation_deg", 30.0))
     forecast = raw.get("forecast") or {}
+    cutoff = ctx.now_utc + timedelta(hours=_forecast_hours())
     peak_db: float | None = None
     peak_at: datetime | None = None
     for point in forecast.get("points") or []:
         valid_at = _dt(point.get("valid_at"))
         rate = _num(point.get("precip_rate_mm_h"))
-        if valid_at is None or rate is None:
+        if valid_at is None or rate is None or valid_at > cutoff:
             continue
         result = estimate_rain_attenuation(
             rain_rate_mm_h=rate,
@@ -1222,7 +1252,7 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
         station = stations_by_id.get(s.station_id)
         raw = raw_stations.get(s.station_id) or {}
         fade_db, fade_at = (
-            _forecast_rain_fade_peak(station, raw) if station is not None else (None, None)
+            _forecast_rain_fade_peak(ctx, station, raw) if station is not None else (None, None)
         )
         payload_items.append(
             {
