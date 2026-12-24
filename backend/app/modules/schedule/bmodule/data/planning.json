@@ -18,6 +18,14 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [
+        {
+          "date": "2026-12-22",
+          "daily_min_link_s": 18000,
+          "high_elevation_min_deg": 30.0,
+          "high_elevation_min_duration_s": 7200
+        }
+      ],
       "notes": "",
       "id": "sat-01",
       "norad_id": "59705",
@@ -30,7 +38,7 @@
       "mean_motion_rev_day": 2.00560407,
       "period_min": 717.99,
       "created_at": "2026-12-17T02:45:11Z",
-      "updated_at": "2026-12-23T02:50:15Z"
+      "updated_at": "2026-12-24T03:10:16Z"
     },
     {
       "code": "SAT-02",
@@ -49,6 +57,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-02",
       "norad_id": "99002",
@@ -80,6 +89,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-03",
       "norad_id": "99003",
@@ -111,6 +121,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-04",
       "norad_id": "99004",
@@ -142,6 +153,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-05",
       "norad_id": "99005",
@@ -173,6 +185,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-06",
       "norad_id": "99006",
@@ -204,6 +217,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-07",
       "norad_id": "99007",
@@ -235,6 +249,7 @@
         "ka2": 2,
         "s": 1
       },
+      "daily_plans": [],
       "notes": "",
       "id": "sat-08",
       "norad_id": "99008",
@@ -404,5 +419,5 @@
       "updated_at": "2026-12-17T07:56:59Z"
     }
   ],
-  "updated_at": "2026-12-23T02:50:15Z"
+  "updated_at": "2026-12-24T03:10:16Z"
 }

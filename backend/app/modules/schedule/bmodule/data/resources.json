@@ -17,7 +17,7 @@
       "outage_intervals": [],
       "id": "st-ksh",
       "created_at": "2026-12-17T02:14:46Z",
-      "updated_at": "2026-12-18T08:18:16Z"
+      "updated_at": "2026-12-24T03:10:00Z"
     },
     {
       "code": "HS",
@@ -36,7 +36,7 @@
       "outage_intervals": [],
       "id": "st-hs",
       "created_at": "2026-12-17T02:14:46Z",
-      "updated_at": "2026-12-17T08:06:00Z"
+      "updated_at": "2026-12-24T03:10:03Z"
     },
     {
       "code": "JMS",
@@ -447,7 +447,7 @@
     {
       "code": "JMS-KAS1",
       "name": "Ka+S 复合天线 1",
-      "enabled": true,
+      "enabled": false,
       "band_mode": "KAS",
       "ka": {
         "min_elevation_deg": 10.0,
@@ -492,7 +492,7 @@
       "id": "ant-jms-kas1",
       "station_id": "st-jms",
       "created_at": "2026-12-17T02:14:46Z",
-      "updated_at": "2026-12-17T02:14:46Z"
+      "updated_at": "2026-12-24T02:29:09Z"
     },
     {
       "code": "HN-KA1",
@@ -718,5 +718,5 @@
       "updated_at": "2026-12-23T02:39:12Z"
     }
   ],
-  "updated_at": "2026-12-23T02:39:12Z"
+  "updated_at": "2026-12-24T03:10:03Z"
 }
