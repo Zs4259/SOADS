@@ -65,7 +65,6 @@ class ScheduleSolveRequest(BaseModel):
     weights: ScheduleWeights = Field(default_factory=ScheduleWeights)
     coverage_weights: LinkCoverageWeights = Field(default_factory=LinkCoverageWeights)
     epsilon: float = Field(default=0.0, ge=0.0, le=0.5)
-    optimizer_mode: Literal["fast", "research"] = "fast"
     nsga_population: int | None = Field(default=None, ge=6, le=128)
     nsga_generations: int | None = Field(default=None, ge=2, le=200)
     random_seed: int = Field(default=13, ge=0, le=2147483647)
@@ -91,7 +90,7 @@ class ScheduleSolveRequest(BaseModel):
     @model_validator(mode="after")
     def validate_weighted_weights(self) -> "ScheduleSolveRequest":
         if self.coverage_epsilon is None:
-            self.coverage_epsilon = .03 if self.optimizer_mode == "research" and self.method == "epsilon" else 0.
+            self.coverage_epsilon = 0.0
         if self.method == "weighted_sum":
             total = (
                 self.weights.priority
@@ -118,7 +117,8 @@ class ScheduleSolveRequest(BaseModel):
 @router.get("/coverage-rules", summary="日计划连续建链规则")
 def coverage_rules() -> dict:
     return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
-            "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
+            "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True,
+            "daily_interval_hours": [24, 48, 72], "direct_nsga_hours": [24, 48, 72]}
 
 
 @router.get("/weather", summary="查看调度时段内的有效气象缓存")
@@ -276,7 +276,6 @@ def solve_schedule(
                 weather_snapshot=weather_snapshot,
                 method=payload.method,
                 epsilon=payload.coverage_epsilon,
-                optimizer_mode=payload.optimizer_mode,
                 nsga_population=payload.nsga_population,
                 nsga_generations=payload.nsga_generations,
                 random_seed=payload.random_seed,

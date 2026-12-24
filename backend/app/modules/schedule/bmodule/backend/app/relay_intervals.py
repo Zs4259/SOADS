@@ -136,8 +136,8 @@ class RelayIntervals:
                 if not self.limit or left.aid == right.aid or left.band != right.band:
                     continue
                 # Forward RF frontiers eliminate symmetric, non-extending
-                # swaps in fast mode. Always admit arcs of a saved parent.
-                if (owner.optimizer_mode == "fast" and (right.hi <= left.hi or right.lo <= left.lo)
+                # swaps. Always admit arcs of a saved parent.
+                if ((right.hi <= left.hi or right.lo <= left.lo)
                         and not (self.context and (left.aid, left.band) in self.context["runs"].get(key, {})
                                  and (right.aid, right.band) in self.context["runs"].get(key, {}))):
                     continue

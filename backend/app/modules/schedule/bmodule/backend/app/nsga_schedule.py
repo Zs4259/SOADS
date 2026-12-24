@@ -414,19 +414,6 @@ def solve_schedule_nsga(owner, method: str):
 
     def completed_generation(algo):
         owner.evolution["completed_generations"] = int(algo.n_gen)
-        if owner.optimizer_mode == "research":
-            best = list(archive.values())
-            owner.evolution["trace"].append({
-                "generation": int(algo.n_gen),
-                "evaluations": owner.evolution["evaluations"],
-                "frontier_size": len(best),
-                "best_quality": max((-v["F"][active.index(2)] for v in best), default=None)
-                if 2 in active else None,
-                "best_fairness": max((-v["F"][active.index(3)] for v in best), default=None)
-                if 3 in active else None,
-                "best_data_gb": max((-v["F"][active.index(4)] for v in best), default=None)
-                if 4 in active else None,
-            })
 
     if method == "nsga3":
         n = len(active)

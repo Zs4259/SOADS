@@ -77,6 +77,13 @@ class DailyIntervals:
         if proof is None or proof[0] != self._duration_key(owner):
             return None
         _, duration, endpoints, choices, bounds = proof
+        solver = self._check_assignment(owner, duration, endpoints, choices)
+        if solver is not None:
+            self.upper_by_day = bounds
+            owner.model.add(owner.coverage_expr <= duration)
+        return solver
+
+    def _check_assignment(self, owner, duration, endpoints, choices):
         # Fix just the witness in a disposable copy. All subsequent
         # objectives are free to choose different endpoints and receivers.
         check = copy(owner)
@@ -92,11 +99,46 @@ class DailyIntervals:
         status = self.optimize(check, solver, max(.001, min(.5, owner.deadline - monotonic())))
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             return None
-        self.upper_by_day = bounds
-        owner.model.add(owner.coverage_expr <= duration)
         return solver
 
-    def day_bounds(self, owner):
+    def _subproblem(self, owner, *, day=None, conservative=False):
+        local = copy(owner)
+        local.model = cp_model.CpModel()
+        local.fixed_reference = conservative or owner.fixed_reference
+        local.fairness = None
+        local.coverage_expr = 0
+        for name in ("demand", "coverage", "gap", "high_demand", "high_coverage", "high_gap"):
+            setattr(local, name, {})
+        local.continuity_required_days = set()
+        local.continuity_constrained_days = set()
+        local.intervals = DailyIntervals(local, self.step, self.floor, self.switch_seconds,
+                                         self.band_weights, self.max_guard, day=day,
+                                         availability=self.availability)
+        return local
+
+    def conservative_seed(self, owner):
+        """Obtain a witness only. Neither bounds nor infeasibility transfer."""
+        remaining = owner.deadline - monotonic()
+        if remaining < 1:
+            return None
+        days = len(owner.prepared.days)
+        deadline = monotonic() + min(remaining * .30, 1.8 * days)
+        ref = self._subproblem(owner, conservative=True)
+        ref.deadline = deadline
+        witness = ref.intervals.day_bounds(ref) if days > 1 else None
+        if witness is None:
+            if monotonic() >= deadline:
+                return None
+            witness, status = ref._run("coverage")
+            if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                return None
+        # Model indices may differ. Validate by key, including midnight turns.
+        endpoints = {k: tuple(witness.value(v) for v in pair)
+                     for k, pair in ref.intervals.windows.items()}
+        choices = {k: witness.value(v) for k, v in ref.intervals.receivers.items()}
+        return self._check_assignment(owner, witness.value(ref.coverage_expr), endpoints, choices)
+
+    def day_bounds(self, owner, seed=None):
         """Relax midnight coupling only to derive upper bounds and hints.
 
         Each subproblem uses global minute indices. Its solution never becomes
@@ -109,16 +151,18 @@ class DailyIntervals:
             # Reserve time for the joint midnight check and repair.
             end_by = monotonic() + .70 * max(0, owner.deadline - monotonic())
         def solve_day(day):
-            local = copy(owner)
-            local.model = cp_model.CpModel()
-            local.fairness = None
-            local.coverage_expr = 0
-            for name in ("demand", "coverage", "gap", "high_demand", "high_coverage", "high_gap"):
-                setattr(local, name, {})
-            local.continuity_required_days = set()
-            local.continuity_constrained_days = set()
-            part = DailyIntervals(local, self.step, self.floor, self.switch_seconds,
-                                  self.band_weights, self.max_guard, day=day, availability=self.availability)
+            local = self._subproblem(owner, day=day)
+            part = local.intervals
+            if seed is not None:
+                # A jointly verified schedule is also feasible on each
+                # independent day. These floors stay in the relaxed copies.
+                daily = sum(seed.value(owner.coverage[k]) for k in part.windows)
+                local.model.add(local.coverage_expr >= daily)
+                for key, pair in part.windows.items():
+                    for var, original in zip(pair, self.windows[key]):
+                        local.model.add_hint(var, seed.value(original))
+                for key, flag in part.receivers.items():
+                    local.model.add_hint(flag, seed.value(self.receivers[key]))
             local.model.maximize(local.coverage_expr)
             solver = cp_model.CpSolver()
             solver.parameters.num_search_workers = 2
@@ -386,12 +430,38 @@ class DailyIntervals:
                                                   p.angles[b[0], ant.station_id][begin]))
                 if (begin - stop) * self.step < required:
                     # No third contact can fit in this short gap (eligibility
-                    # check in the caller). Exclude only this exact transition.
-                    owner.model.add_forbidden_assignments(
-                        [flags[a], flags[b], self.windows[a][1], self.windows[b][0]],
-                        [(1, 1, stop, begin)])
+                    # check in the caller). Moving both endpoints by a minute
+                    # often repeats the violation. Check the entire gap class.
+                    if a[1] == b[1] and not owner.initial_state:
+                        self._cut_slew_gap(owner, aid, a, b, begin - stop)
+                    else:
+                        owner.model.add_forbidden_assignments(
+                            [flags[a], flags[b], self.windows[a][1], self.windows[b][0]],
+                            [(1, 1, stop, begin)])
                     self.cuts += 1
         return self.cuts != previous_cuts
+
+    def _cut_slew_gap(self, owner, aid, a, b, gap):
+        """Allow this short gap only at endpoints with enough real slew time."""
+        p, model = owner.prepared, owner.model
+        ant = p.antenna_by_id[aid]
+        old, new = p.angles[a[0], ant.station_id], p.angles[b[0], ant.station_id]
+        overhead = p.satellite_by_id[a[0]].link_teardown_s + p.satellite_by_id[b[0]].link_setup_s
+        first, last = self.bounds[a[1]]
+        valid = [
+            t for t in range(first + 1, last - gap)
+            if ((a[0], aid, "Ka", t-1) in p.options or (a[0], aid, "S", t-1) in p.options)
+            and ((b[0], aid, "Ka", t+gap) in p.options or (b[0], aid, "S", t+gap) in p.options)
+            and overhead + self.switch_seconds(ant, old[t], new[t+gap]) <= gap * self.step
+        ]
+        end, start = self.windows[a][1], self.windows[b][0]
+        conditions = [self.dishes[aid][a], self.dishes[aid][b]]
+        if valid:
+            allowed = model.new_bool_var("")
+            model.add_linear_expression_in_domain(
+                end, cp_model.Domain.from_values(valid)).only_enforce_if(allowed)
+            conditions.append(allowed.Not())
+        model.add(start - end != gap).only_enforce_if(conditions)
 
     def selections(self, solver):
         for (key, aid, band), active in self.receivers.items():
@@ -471,9 +541,8 @@ class DailyIntervals:
         solver.parameters.num_search_workers = 1
         domains = {v.index: set() for v in times}
         witness = incumbent
-        research = owner.optimizer_mode == "research"
         large_epsilon = owner.epsilon_slack and len(self.windows) > 4
-        for _ in range(128 if research else 32):
+        for _ in range(32):
             values = [witness.value(v) for v in times]
             for var, value in zip(times, values):
                 domains[var.index].add(value)
@@ -504,7 +573,7 @@ class DailyIntervals:
             # Include minute-scale edge trims even when projection times out.
             # All endpoints still pass the original resource and daily constraints.
             slack = owner.epsilon_slack
-            bins = 12 if research else 5
+            bins = 5
             offsets = {1, slack, *(round(i * slack / bins) for i in range(1, bins))}
             for (sid, day), (start, end) in self.windows.items():
                 a, b = incumbent.value(start), incumbent.value(end)

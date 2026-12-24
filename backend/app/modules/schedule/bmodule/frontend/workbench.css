@@ -788,6 +788,9 @@
 }
 .event-queue-item strong { color: #334155; }
 .event-queue-item small { color: #64748b; }
+.event-queue-item.executed { border-color: #bbf7d0; background: #f0fdf4; }
+.event-queue-item.executed strong { color: #64748b; }
+.event-queue-item .queue-status { color: #15803d; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .event-queue-item .text-btn { margin-left: auto; }
 .event-queue-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .event-auto-hint {

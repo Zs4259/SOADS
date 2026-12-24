@@ -11,7 +11,7 @@
     <link rel="icon" href="/api/v1/schedule/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/api/v1/schedule/static/styles.css" />
     <link rel="stylesheet" href="/api/v1/schedule/static/workbench.css" />
-    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261224-b" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261224-c" />
     <script type="importmap">
       {
         "imports": {
@@ -384,17 +384,13 @@
                   <span>叠加气象约束</span>
                 </label>
               </div>
-              <label class="control">求解模式<select id="optimizer-mode">
-                <option value="fast">工程快速模式</option>
-                <option value="research">科研实验模式</option>
-              </select></label>
               <label class="control">优化方法<select id="schedule-method">
                 <option value="lexicographic">词典序优化</option>
                 <option value="weighted_sum" selected>加权求和</option>
                 <option value="epsilon">ε 约束</option>
                 <option value="pareto_scan">ε约束前沿</option>
-                <option value="nsga2">NSGA-II（直排实验）</option>
-                <option value="nsga3">NSGA-III（直排实验）</option>
+                <option value="nsga2">NSGA-II</option>
+                <option value="nsga3">NSGA-III</option>
               </select></label>
               <label class="control">起始日期<input type="date" id="schedule-date" required min="1900-01-01" max="9998-12-31" /></label>
               <label class="control">时长<select id="schedule-hours">
@@ -433,8 +429,8 @@
                 <div class="method-param-group" id="multi-params" hidden>
                   <span class="method-params-title" id="multi-title">多目标方案</span>
                   <div id="nsga-settings" class="method-param-group" hidden>
-                    <label class="param-field">种群规模<input type="number" id="nsga-population" required min="6" max="128" step="1" value="6" /></label>
-                    <label class="param-field">迭代代数<input type="number" id="nsga-generations" required min="2" max="200" step="1" value="3" /></label>
+                    <label class="param-field">种群规模<input type="number" id="nsga-population" required min="6" max="128" step="1" value="66" /></label>
+                    <label class="param-field">迭代代数<input type="number" id="nsga-generations" required min="2" max="200" step="1" value="40" /></label>
                     <label class="param-field">随机种子<input type="number" id="optimizer-seed" required min="0" max="2147483647" step="1" value="13" /></label>
                   </div>
                   <span class="method-param-hint" id="multi-hint"></span>
@@ -584,7 +580,7 @@
                   <label class="control">备注<textarea id="event-note" rows="2" placeholder="选填"></textarea></label>
                 </form>
                 <p id="event-auto-mode-note" class="event-auto-hint" hidden>
-                  自动识别会扫描当前计划的天气快照，将识别到的全部强天气事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
+                  自动识别会扫描当前计划的天气快照；已应用过的强天气仍会显示为“已执行”，未处理的才会进入待执行队列；不会改动手动填写的内容。
                 </p>
                 <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
                 <p class="wx-note">冻结截止前的安排保持不变。可选择重排算法；未选择时沿用原计划。接力交接和冻结链路继续锁定。</p>
@@ -681,8 +677,8 @@
               <option value="weighted_sum">加权求和</option>
               <option value="epsilon">ε 约束</option>
               <option value="pareto_scan">ε约束前沿</option>
-              <option value="nsga2">NSGA-II（直排实验）</option>
-              <option value="nsga3">NSGA-III（直排实验）</option>
+              <option value="nsga2">NSGA-II</option>
+              <option value="nsga3">NSGA-III</option>
             </select></label>
             <label>计划类型<select id="history-type-filter">
               <option value="">全部</option><option value="initial">初始计划</option><option value="replan">动态重排</option>

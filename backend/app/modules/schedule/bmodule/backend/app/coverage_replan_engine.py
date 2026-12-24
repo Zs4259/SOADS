@@ -1208,7 +1208,6 @@ def execute_coverage_replan(
         weather_snapshot=modified_weather,
         method=method,
         epsilon=inherited_epsilon,
-        optimizer_mode=parent_params.get("optimizer_mode", "fast"),
         nsga_population=max(6, parent_params.get("population") or 6),
         nsga_generations=max(2, parent_params.get("generations") or 3),
         random_seed=parent_params.get("random_seed", 13),
