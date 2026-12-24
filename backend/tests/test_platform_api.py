@@ -236,6 +236,14 @@ def test_weather_overview_endpoint_demo(client):
     assert "示例数据" in (body["notes"] or "")
 
 
+def test_weather_refresh_endpoint_demo(client):
+    resp = client.post("/api/v1/weather/refresh")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["demo_mode"] is True
+    assert len(body["stations"]) == 4
+
+
 def test_weather_series_endpoint(client):
     for metric, unit, count in (("rain_rate", "mm/h", 72), ("wind_gust", "m/s", 72), ("rain_fade", "dB", 6)):
         resp = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": metric})

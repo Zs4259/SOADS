@@ -17,6 +17,7 @@
 | 方法 | 路径 | 返回契约 | 说明 |
 |---|---|---|---|
 | GET | `/api/v1/weather/overview` | `WeatherOverview` | 站点实况 + 24h 预报峰值（`stations`）、KPI（≤6）、`map: MapSpec`、告警计数、来源与数据状态 |
+| POST | `/api/v1/weather/refresh` | `WeatherOverview` | 手动补数据：忽略快照缓存 TTL，立即重新抓取 Open-Meteo 实况与 72h 预报，成功后覆盖缓存与落盘快照（演示模式返回示例数据，不访问网络）；失败保留上次结果并返回 ProblemDetails |
 | GET | `/api/v1/weather/series?station_id=&metric=rain_rate\|wind_gust\|rain_fade` | `ChartSpec` | 单 Y 轴趋势：降雨率 mm/h、阵风 m/s（返回未来最多 72h 逐小时预报，页面按 URL 时间窗裁剪为 24/48/72h）；Ka 雨衰 dB（30 GHz，最长 6h 短临） |
 | GET | `/api/v1/weather/radar/frames` | `RadarFrames` | RainViewer 雷达帧列表（`frame_id`、`time_utc`、经后端代理的瓦片 URL 模板）；演示模式 `available=false` |
 | GET | `/api/v1/weather/radar/tiles/{frame_id}/{z}/{x}/{y}` | image/png | 雷达瓦片代理（RainViewer，内存 LRU 缓存） |
@@ -37,7 +38,7 @@
 | 雷达/底图 | RainViewer `https://api.rainviewer.com/public/weather-maps.json` + `https://tilecache.rainviewer.com{path}/256/{z}/{x}/{y}/4/1_1.png`、Esri Dark Gray 底图 | 后端代理：帧列表缓存 300s、瓦片 LRU 缓存、主机白名单 + `path` 正则 `^/v2/radar/[0-9a-f]+$`；前端不直连外网 |
 | 站点/天线 | 模块 B 的 `<data_dir>/schedule/resources.json`（只读） | 站点 ID/名称/经纬度/海拔，以及各站 Ka、S、物理天线数量取自 B 的站点与天线配置；B 文件缺失时回退 `config/catalog`，不硬编码站点列表 |
 
-缓存与降级：模块结果缓存 `cache_ttl_s=300` 并落盘 `<data_dir>/weather/last_snapshot.json`；前端 60s 刷新命中后端缓存，实际对上游约 5 分钟 1 轮（4 站并发），彩云/和风额度由 envsvc 每日预算保护。上游失败且存在缓存/已落盘结果时返回上次结果并标记 `stale=true`，否则 502/504 ProblemDetails。本机系统代理会把 `127.0.0.1` 也转发，模块内直连客户端的 `httpx.Client(trust_env=False)` 避开该问题（外部适配器由 envsvc `JsonHttpClient` 直连）。
+缓存与降级：模块结果缓存 `cache_ttl_s=300` 并落盘 `<data_dir>/weather/last_snapshot.json`；前端 60s 刷新命中后端缓存，实际对上游约 5 分钟 1 轮（4 站并发）。上游超时/部分站点失败时，快照会标注 `degraded` 并在 `notes` 中列出失败站点（例如某轮 Open-Meteo 实况请求超时），此时页面 KPI/表为空值但 72h 预报仍可用；`degraded` 快照自动缩短为 30s 重试（`degraded_retry_s`），也可点击页面“补数据”按钮立即重抓。刷新失败且存在缓存/已落盘结果时返回上次结果并标记 `stale=true`，否则 502/504 ProblemDetails。本机系统代理会把 `127.0.0.1` 也转发，模块内直连客户端的 `httpx.Client(trust_env=False)` 避开该问题（外部适配器由 envsvc `JsonHttpClient` 直连）。
 
 ## 算法与假设
 
@@ -80,7 +81,7 @@
 - `fixtures/demo_fixtures.py`：4 站确定性示例值（KSH 平静、HS 平静、JMS 关注、HN 降雨严重/阵风警告），时间对齐演示基准 `2026-12-21T01:00:00Z` 逐小时生成；页面、摘要、产物均标注“示例数据”。
 - 演示模式不加载在线雷达/底图：`/radar/frames` 返回 `available=false, note="演示模式不加载在线雷达"`，瓦片接口返回 404，前端地图以离线示意底图展示站点。
 - 产物：每次聚合/概览刷新覆盖写 `backend/var/artifacts/weather/station_risk.json`（`GET /api/v1/platform/artifacts/weather/station_risk`）：items 含各站实况与 24h 预报峰值，以及 `forecast_max_rain_fade_db` / `forecast_max_rain_fade_at_utc`（由快照逐小时预报离线按 ITU-R P.838/P.618 计算 30 GHz Ka 雨衰 24h 峰值，不访问网络；data 顶层带 `rain_fade_frequency_ghz`、`forecast_window_hours`），供 AI 助手上下文读取；`summary.json` 由底座写入。
-- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（点击行选站）、趋势（降雨率 / 阵风 / Ka 雨衰切换，页头 24h/48h/72h 时间窗）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
+- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（点击行选站）、趋势（降雨率 / 阵风 / Ka 雨衰切换，页头 24h/48h/72h 时间窗）、页头“补数据”按钮（手动触发 `POST /api/v1/weather/refresh`）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
 
 ## 已知限制
 

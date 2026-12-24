@@ -4040,6 +4040,27 @@
         ]
       }
     },
+    "/api/v1/weather/refresh": {
+      "post": {
+        "operationId": "refresh_api_v1_weather_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeatherOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "手动补数据：忽略缓存重新抓取实况与预报",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
     "/api/v1/weather/series": {
       "get": {
         "operationId": "series_api_v1_weather_series_get",

@@ -15,6 +15,7 @@ from .service import (
     get_overview,
     get_radar_frames,
     get_radar_tile,
+    refresh_overview,
 )
 
 router = APIRouter()
@@ -23,6 +24,11 @@ router = APIRouter()
 @router.get("/overview", response_model=WeatherOverview, summary="气象态势总览（站点实况 + 24h 预报峰值 + 地图）")
 def overview(ctx: PlatformContext = Depends(get_context)) -> WeatherOverview:
     return get_overview(ctx)
+
+
+@router.post("/refresh", response_model=WeatherOverview, summary="手动补数据：忽略缓存重新抓取实况与预报")
+def refresh(ctx: PlatformContext = Depends(get_context)) -> WeatherOverview:
+    return refresh_overview(ctx)
 
 
 @router.get("/series", response_model=ChartSpec, summary="站点降雨率/阵风/Ka 雨衰趋势（ChartSpec 单 Y 轴）")

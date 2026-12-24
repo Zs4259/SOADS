@@ -8,6 +8,7 @@ weather:
   forecast_horizon_hours: 72    # 趋势/序列的最长预报取数窗口（页面可选 24/48/72h）
   upstream:
     cache_ttl_s: 300        # 结果缓存（秒）
+    degraded_retry_s: 30    # 部分抓取失败（degraded）时缩短重试间隔
     stale_after_s: 1800     # 超过该时长标记为陈旧
     forecast_step_minutes: 60
     forecast_timeout_s: 15.0

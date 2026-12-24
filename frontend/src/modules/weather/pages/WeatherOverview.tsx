@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Segmented, Select } from "antd";
+import { Button, Segmented, Select } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { ReloadOutlined } from "@ant-design/icons";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertList,
   DataTable,
@@ -16,7 +18,13 @@ import { TimeSeriesChart } from "@/platform/charts";
 import { usePatchContext, usePlatformContext } from "@/platform/context";
 import { nowUtc, toIsoZ } from "@/platform/utils/time";
 import { useAlerts } from "@/platform/api/hooks";
-import { useRadarFrames, useWeatherOverview, useWeatherSeries, type WeatherMetric } from "../api";
+import {
+  useRadarFrames,
+  useRefreshWeather,
+  useWeatherOverview,
+  useWeatherSeries,
+  type WeatherMetric,
+} from "../api";
 import type { StationWeather } from "../api";
 import { RadarMap } from "../components/RadarMap";
 import { buildStationKpis } from "../kpis";
@@ -39,7 +47,22 @@ export default function WeatherOverview() {
   const overviewQuery = useWeatherOverview();
   const framesQuery = useRadarFrames();
   const alertsQuery = useAlerts({ module_id: "weather" });
+  const queryClient = useQueryClient();
+  const refreshWeather = useRefreshWeather();
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [metric, setMetric] = useState<WeatherMetric>("rain_rate");
+
+  const handleRefresh = () => {
+    setRefreshError(null);
+    refreshWeather.mutate(undefined, {
+      onSuccess: async () => {
+        await queryClient.invalidateQueries();
+      },
+      onError: (error) => {
+        setRefreshError(error instanceof Error ? error.message : "补数据失败，请稍后重试");
+      },
+    });
+  };
 
   const stations = overviewQuery.data?.stations ?? [];
   const selected =
@@ -159,6 +182,19 @@ export default function WeatherOverview() {
               onChange={(value) => applyTrendWindow(Number(value))}
               aria-label="趋势时间窗"
             />
+            <Button
+              icon={<ReloadOutlined />}
+              loading={refreshWeather.isPending}
+              disabled={overviewQuery.data?.demo_mode}
+              onClick={handleRefresh}
+              title={
+                overviewQuery.data?.demo_mode
+                  ? "演示模式使用内置示例数据，不抓取上游"
+                  : "忽略缓存，重新抓取 Open-Meteo 实况与 72h 预报"
+              }
+            >
+              {refreshWeather.isPending ? "补数据中…" : "补数据"}
+            </Button>
             <Select
               allowClear
               placeholder="选择站点"
@@ -184,6 +220,7 @@ export default function WeatherOverview() {
       {overviewQuery.data?.degraded ? (
         <InfoBanner type="warning" message={overviewQuery.data?.notes ?? "部分气象数据缺失（空值显示为 —）"} />
       ) : null}
+      {refreshError ? <InfoBanner type="error" message={`补数据失败：${refreshError}`} /> : null}
       {overviewQuery.data && !overviewQuery.data.demo_mode && !overviewQuery.data.degraded && overviewQuery.data.notes ? (
         <InfoBanner type="warning" message={overviewQuery.data.notes} />
       ) : null}

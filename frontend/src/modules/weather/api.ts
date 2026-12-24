@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, toApiError, unwrap } from "@/platform/api/client";
 import type { components } from "@/platform/api/schema";
 
@@ -63,5 +63,18 @@ export function useRadarFrames() {
     },
     staleTime: 2 * 60_000,
     refetchInterval: 5 * 60_000,
+  });
+}
+
+/** 手动补数据：忽略后端缓存，强制重新抓取 Open-Meteo 实况与 72h 预报。 */
+export function useRefreshWeather() {
+  return useMutation({
+    mutationFn: async () => {
+      try {
+        return await unwrap(api.POST("/api/v1/weather/refresh"));
+      } catch (error) {
+        throw toApiError(error);
+      }
+    },
   });
 }

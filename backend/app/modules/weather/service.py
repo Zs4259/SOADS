@@ -502,16 +502,21 @@ def get_snapshot(ctx: PlatformContext) -> tuple[dict[str, Any], bool]:
     up = _upstream_cfg()
     ttl = float(up.get("cache_ttl_s", 300))
     stale_after = float(up.get("stale_after_s", 1800))
+    degraded_ttl = min(ttl, float(up.get("degraded_retry_s", 30)))
     key = _cache_key(ctx)
     with _CACHE_LOCK:
         entry = _SNAPSHOT_CACHE.get(key)
-    if entry is not None and (time.monotonic() - entry[0]) <= ttl:
-        return entry[1], False
+    if entry is not None:
+        effective_ttl = degraded_ttl if entry[1].get("degraded") else ttl
+        if (time.monotonic() - entry[0]) <= effective_ttl:
+            return entry[1], False
     with _FETCH_LOCK:
         with _CACHE_LOCK:
             entry = _SNAPSHOT_CACHE.get(key)
-        if entry is not None and (time.monotonic() - entry[0]) <= ttl:
-            return entry[1], False
+        if entry is not None:
+            effective_ttl = degraded_ttl if entry[1].get("degraded") else ttl
+            if (time.monotonic() - entry[0]) <= effective_ttl:
+                return entry[1], False
         fallback = entry[1] if entry else _load_persisted(ctx)
         if entry is None and fallback is not None:
             age = _age_seconds(fallback, ctx.now_utc)
@@ -852,8 +857,9 @@ def _kpis(items: list[schemas.StationWeather], alerts: list[Alert]) -> list[KpiI
     ]
 
 
-def get_overview(ctx: PlatformContext) -> schemas.WeatherOverview:
-    snapshot, stale = get_snapshot(ctx)
+def _overview_from_snapshot(
+    ctx: PlatformContext, snapshot: dict[str, Any], stale: bool
+) -> schemas.WeatherOverview:
     demo = bool(snapshot.get("demo_mode"))
     now = ctx.now_utc
     hours = _forecast_hours()
@@ -885,6 +891,23 @@ def get_overview(ctx: PlatformContext) -> schemas.WeatherOverview:
         sources=_source_refs(ctx, snapshot, stale),
         notes="；".join(p for p in notes_parts if p) or None,
     )
+
+
+def get_overview(ctx: PlatformContext) -> schemas.WeatherOverview:
+    snapshot, stale = get_snapshot(ctx)
+    return _overview_from_snapshot(ctx, snapshot, stale)
+
+
+def refresh_overview(ctx: PlatformContext) -> schemas.WeatherOverview:
+    """手动补数据：忽略缓存 TTL 重新抓取实况与预报；失败保留上次结果并抛错。"""
+    if ctx.demo_mode:
+        return get_overview(ctx)
+    with _FETCH_LOCK:
+        snapshot = fetch_real_snapshot(ctx)
+        with _CACHE_LOCK:
+            _SNAPSHOT_CACHE[_cache_key(ctx)] = (time.monotonic(), snapshot)
+        _persist_snapshot(ctx, snapshot)
+    return _overview_from_snapshot(ctx, snapshot, False)
 
 
 # --------------------------------------------------------------------------

@@ -209,6 +209,30 @@ def test_real_mode_falls_back_to_stale_snapshot_on_upstream_failure(tmp_path, mo
     assert len(body["stations"]) == 4
 
 
+def test_refresh_endpoint_forces_snapshot_fetch(tmp_path, monkeypatch):
+    fake = FakeEnv()
+    monkeypatch.setattr(env_data, "get_env_service", lambda config: fake)
+    calls: list[int] = []
+    original = weather_service.fetch_real_snapshot
+
+    def counted(ctx):
+        calls.append(1)
+        return original(ctx)
+
+    monkeypatch.setattr(weather_service, "fetch_real_snapshot", counted)
+    _cfg, client = _real_client(tmp_path)
+
+    assert client.get("/api/v1/weather/overview").status_code == 200
+    assert len(calls) == 1
+
+    resp = client.post("/api/v1/weather/refresh")
+    assert resp.status_code == 200
+    assert len(calls) == 2
+    body = resp.json()
+    assert body["demo_mode"] is False and body["stale"] is False
+    assert [s["station_id"] for s in body["stations"]] == ["ST-KSH", "ST-HS", "ST-JMS", "ST-HN"]
+
+
 def test_radar_proxy_frames_tiles_and_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(env_data, "get_env_service", lambda config: FakeEnv())
     _cfg, client = _real_client(tmp_path)
