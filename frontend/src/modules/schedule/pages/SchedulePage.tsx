@@ -20,7 +20,7 @@ export default function SchedulePage() {
       <iframe
         className="schedule-embed-frame"
         title="多星调度 · 调度中心"
-        src="/api/v1/schedule/?v=20261223-dark"
+        src="/api/v1/schedule/?v=20261224-b"
         onLoad={() => setLoaded(true)}
       />
     </div>

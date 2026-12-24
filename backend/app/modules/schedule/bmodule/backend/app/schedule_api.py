@@ -5,6 +5,7 @@ import logging
 import os
 from time import monotonic
 from datetime import timedelta
+from math import ceil
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -14,6 +15,7 @@ from .models import normalize_utc
 from .link_coverage_engine import BEIJING, MIN_DAILY_CONTACT_S, STEP_S, prepare_links, solve_link_coverage
 from .orbit_api import build_orbit_scene, orbit_scene
 from .planning_api import get_planning_store, get_resource_store
+from .planning_models import satellite_day_plan
 from .planning_store import PlanningStore
 from .schedule_engine import build_geometry_plan, state_fingerprint
 from .schedule_multiobjective import solve_multiobjective
@@ -41,7 +43,13 @@ class LinkCoverageWeights(BaseModel):
     stability: float = Field(default=15.0, ge=0)
     data: float = Field(default=10.0, ge=0)
 
+class RelaySettings(BaseModel):
+    max_per_link: int = Field(default=2, ge=0, le=4)
+    overlap_s: int = Field(default=60, ge=1, le=1800)
+
+
 class ScheduleSolveRequest(BaseModel):
+    relay: RelaySettings | None = None
     start_utc: str
     hours: int = Field(default=24, ge=1, le=72)
     schedule_model: Literal["legacy_task", "link_coverage"] = "legacy_task"
@@ -110,7 +118,7 @@ class ScheduleSolveRequest(BaseModel):
 @router.get("/coverage-rules", summary="日计划连续建链规则")
 def coverage_rules() -> dict:
     return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
-            "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
+            "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
 
 
 @router.get("/weather", summary="查看调度时段内的有效气象缓存")
@@ -231,6 +239,31 @@ def solve_schedule(
                 duration_cache = {}
                 app_state.coverage_radio = (radio_key, prepared, duration_cache)
             ready = monotonic()
+            daily_overrides = {}
+            high_overrides = {}
+            high_thresholds = {}
+            for satellite in tasks.satellites:
+                for day in prepared.days:
+                    plan = satellite_day_plan(satellite, day)
+                    if plan is None:
+                        continue
+                    day_minutes = prepared.day_minutes.get(day, 1440)
+                    scale = day_minutes / 1440.0
+                    daily_seconds = max(
+                        MIN_DAILY_CONTACT_S,
+                        int(plan.daily_min_link_s),
+                    )
+                    daily_overrides[(satellite.id, day)] = (
+                        daily_seconds
+                        if day_minutes >= 1440
+                        else ceil(daily_seconds * scale)
+                    )
+                    high_overrides[(satellite.id, day)] = (
+                        plan.high_elevation_min_duration_s
+                        if day_minutes >= 1440
+                        else ceil(plan.high_elevation_min_duration_s * scale)
+                    )
+                    high_thresholds[(satellite.id, day)] = plan.high_elevation_min_deg
             plan = solve_link_coverage(
                 scene,
                 tasks,
@@ -257,6 +290,10 @@ def solve_schedule(
                 allow_cross_station=payload.allow_cross_station,
                 continuous_daily_requirement=payload.continuous_daily_requirement,
                 min_station_dwell_s=payload.min_station_dwell_s,
+                relay=payload.relay.model_dump() if payload.relay else None,
+                daily_requirements=daily_overrides,
+                high_elevation_requirements=high_overrides,
+                high_elevation_thresholds=high_thresholds,
                 max_station_switches_per_satellite_day=(
                     payload.max_station_switches_per_satellite_day
                 ),

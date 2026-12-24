@@ -453,7 +453,7 @@ async function initThree() {
   scene.add(sun);
 
   const texture = await new THREE.TextureLoader().loadAsync(
-        '/api/v1/schedule/static/assets/earth_atmos_2048.jpg',
+    '/api/v1/schedule/static/assets/earth_atmos_2048.jpg',
   );
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -848,7 +848,7 @@ function initFlatmap() {
     flat.imageReady = false;
     flat.dirty = true;
   };
-    image.src = '/api/v1/schedule/static/assets/earth_atmos_2048.jpg';
+  image.src = '/api/v1/schedule/static/assets/earth_atmos_2048.jpg';
   flat.image = image;
   window.addEventListener('resize', resizeFlatmap);
   if (window.ResizeObserver) {

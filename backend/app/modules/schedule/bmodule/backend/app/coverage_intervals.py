@@ -105,6 +105,9 @@ class DailyIntervals:
         """
         p = owner.prepared
         end_by = min(owner.deadline, monotonic() + min(6.0, owner.max_solver_seconds * .4))
+        if owner.fixed_reference:
+            # Reserve time for the joint midnight check and repair.
+            end_by = monotonic() + .70 * max(0, owner.deadline - monotonic())
         def solve_day(day):
             local = copy(owner)
             local.model = cp_model.CpModel()
@@ -245,7 +248,9 @@ class DailyIntervals:
             self.dishes[aid][key] = use
             ant = p.antenna_by_id[aid]
             setup = sat.link_setup_s
-            release = sat.link_teardown_s + int(ant.prep_time_s + ant.settle_time_s)
+            guard = (self.max_guard(ant) * step if getattr(owner, "fixed_reference", False)
+                     else int(ant.prep_time_s + ant.settle_time_s))
+            release = sat.link_teardown_s + guard
             resources[aid, day].append(model.new_optional_interval_var(
                 start * step - setup, length * step + release + setup,
                 end * step + release, use, ""
@@ -294,6 +299,9 @@ class DailyIntervals:
                     lo = (overhead + int(ant.prep_time_s + ant.settle_time_s) + self.step - 1) // self.step
                     hi = self.max_guard(ant) + (overhead + self.step - 1) // self.step
                     end, start = self.windows[a][1], self.windows[b][0]
+                    if getattr(owner, "fixed_reference", False):
+                        model.add(start - end >= hi).only_enforce_if([left, right])
+                        continue
                     if hi > 30:
                         model.add(start - end >= lo).only_enforce_if([left, right])
                         continue
@@ -326,9 +334,10 @@ class DailyIntervals:
         p, model = owner.prepared, owner.model
         start, end = self.windows[key]
         first, horizon = self.bounds[key[1]]
+        threshold = owner.high_elevation_threshold(sat, key[1])
         def low(t):
             return tuple(site for site in sites if
-                         round(p.angles[sat.id, site][t][0], 3) < sat.high_elevation_min_deg)
+                         round(p.angles[sat.id, site][t][0], 3) < threshold)
         terms = []
         for below, group in groupby(range(first, horizon), low):
             run = list(group)
@@ -414,8 +423,9 @@ class DailyIntervals:
             high_left[key] = -((owner.high_demand[key] + self.step - 1) // self.step)
             for t in range(a, b):
                 links = [p.options[key[0], aid, band, t] for aid, band in selected[key]]
+                threshold = owner.high_elevation_threshold(sat, key[1])
                 high = int(bool(owner.high_demand[key]) and
-                           min(v.elevation_deg for v in links) >= sat.high_elevation_min_deg)
+                           min(v.elevation_deg for v in links) >= threshold)
                 q = sum(round(v.optimization_quality * 1000 * (ka if v.band == "Ka" else s))
                         for v in links)
                 samples[key, t] = q, high

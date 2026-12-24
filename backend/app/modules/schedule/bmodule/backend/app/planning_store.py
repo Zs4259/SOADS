@@ -118,6 +118,8 @@ class PlanningStore:
                 )
             if payload.link_priority is None:
                 payload_data["link_priority"] = current.link_priority
+            if payload.daily_plans is None:
+                payload_data["daily_plans"] = current.daily_plans
             if (
                 payload_data["high_elevation_min_duration_s"]
                 > payload_data["daily_min_link_s"]

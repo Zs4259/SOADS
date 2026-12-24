@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -82,6 +82,27 @@ class LinkPriority(BaseModel):
     s: int = Field(default=1, ge=1, le=9)
 
 
+class SatelliteDayPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    daily_min_link_s: int = Field(ge=0, le=86400)
+    high_elevation_min_deg: float = Field(default=30.0, ge=1.0, le=90.0)
+    high_elevation_min_duration_s: int = Field(default=0, ge=0, le=86400)
+
+    @field_validator("date")
+    @classmethod
+    def validate_date(cls, value: str) -> str:
+        date.fromisoformat(value)
+        return value
+
+    @model_validator(mode="after")
+    def validate_high_requirement(self) -> "SatelliteDayPlan":
+        if self.high_elevation_min_duration_s > self.daily_min_link_s:
+            raise ValueError("高仰角每日最低时长不能超过当日最低建链时长")
+        return self
+
+
 class SatelliteFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -97,6 +118,7 @@ class SatelliteFields(BaseModel):
     high_elevation_min_deg: float = Field(default=30.0, ge=1.0, le=90.0)
     high_elevation_min_duration_s: int = Field(default=0, ge=0, le=86400)
     link_priority: LinkPriority = Field(default_factory=LinkPriority)
+    daily_plans: list[SatelliteDayPlan] = Field(default_factory=list)
     notes: str = Field(default="", max_length=3000)
 
     @field_validator("code")
@@ -112,6 +134,11 @@ class SatelliteFields(BaseModel):
             and self.high_elevation_min_duration_s > self.daily_min_link_s
         ):
             raise ValueError("高仰角每日最低时长不能超过每日最低建链时长")
+        if self.daily_plans is not None:
+            dates = [plan.date for plan in self.daily_plans]
+            if len(dates) != len(set(dates)):
+                raise ValueError("每日计划中存在重复日期")
+            self.daily_plans = sorted(self.daily_plans, key=lambda plan: plan.date)
         return self
 
 
@@ -120,6 +147,7 @@ class SatelliteUpdate(SatelliteFields):
     high_elevation_min_deg: float | None = Field(default=None, ge=1.0, le=90.0)
     high_elevation_min_duration_s: int | None = Field(default=None, ge=0, le=86400)
     link_priority: LinkPriority | None = None
+    daily_plans: list[SatelliteDayPlan] | None = None
 
 
 class SatelliteOut(SatelliteFields):
@@ -229,6 +257,13 @@ class PlanningStateResponse(BaseModel):
     tasks: list[TaskOut]
     summary: PlanningSummary
     updated_at: str
+
+
+def satellite_day_plan(satellite, day: str) -> SatelliteDayPlan | None:
+    for plan in getattr(satellite, "daily_plans", ()) or ():
+        if plan.date == day:
+            return plan
+    return None
 
 
 class PlanningPersistedData(BaseModel):

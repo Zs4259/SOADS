@@ -11,7 +11,7 @@
     <link rel="icon" href="/api/v1/schedule/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/api/v1/schedule/static/styles.css" />
     <link rel="stylesheet" href="/api/v1/schedule/static/workbench.css" />
-    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261223-dark" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261224-b" />
     <script type="importmap">
       {
         "imports": {
@@ -276,7 +276,7 @@
             <section class="page-heading">
               <div>
                 <h2>卫星与建链</h2>
-                <p class="lede">维护卫星 TLE，设置每颗卫星每日最低有效建链时长；调度不再依赖人工任务。</p>
+                <p class="lede">维护卫星 TLE，设置每颗卫星默认及按日差异的建链时长与高仰角要求；调度不再依赖人工任务。</p>
               </div>
             </section>
 
@@ -392,9 +392,9 @@
                 <option value="lexicographic">词典序优化</option>
                 <option value="weighted_sum" selected>加权求和</option>
                 <option value="epsilon">ε 约束</option>
-                <option value="pareto_scan">帕累托扫描</option>
-                <option value="nsga2">NSGA-II</option>
-                <option value="nsga3">NSGA-III</option>
+                <option value="pareto_scan">ε约束前沿</option>
+                <option value="nsga2">NSGA-II（直排实验）</option>
+                <option value="nsga3">NSGA-III（直排实验）</option>
               </select></label>
               <label class="control">起始日期<input type="date" id="schedule-date" required min="1900-01-01" max="9998-12-31" /></label>
               <label class="control">时长<select id="schedule-hours">
@@ -441,18 +441,32 @@
                   <label class="param-field" id="frontier-field" hidden>前沿方案<select id="schedule-frontier"></select></label>
                 </div>
               </div>
+              <div class="method-params method-param-group relay-controls">
+                <label class="param-field">建链策略
+                  <select id="link-strategy">
+                    <option value="fixed">固定天线连续建链</option>
+                    <option value="relay">多站无缝接力</option>
+                  </select>
+                </label>
+                <div id="relay-settings" class="method-param-group" hidden>
+                  <label class="param-field">每路每日最多接力<input type="number" id="relay-limit" min="0" max="4" required step="1" value="2" />次</label>
+                  <label class="param-field">最短驻留<input type="number" id="relay-dwell" min="1" max="60" required step="1" value="30" />分钟</label>
+                  <label class="param-field">稳定重叠<input type="number" id="relay-overlap" required min="60" max="1800" step="60" value="60" />秒</label>
+                  <span class="method-param-hint">需支持双站并行接收。新站先建链，稳定后切换主链路，再由旧站拆链。重叠不重复计时。</span>
+                </div>
+              </div>
               <details class="advanced-params" id="schedule-advanced">
                 <summary>高级调度参数</summary>
                 <div class="method-params">
                   <label class="param-field" title="24、48、72 小时区间计划各阶段共享时限。通用逐分钟模型按天数放大，最高 120 秒。轨道与链路预处理、建模和保存另计。">求解时限<input type="number" id="max-solver-seconds" required min="1" max="120" step="1" value="60" />秒</label>
                   <label class="param-field" title="仅允许保持 2Ka+1S 不中断的交接。首次接入不计">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="20" step="1" value="4" />次（空=不限）</label>
-                  <label class="param-field" title="每颗星的每根天线、每个频段必须连续保持此时长，释放后也需间隔此时长才能接回。0 表示不限">单天线最短驻留<input type="number" id="min-station-dwell" required min="0" max="60" step="1" value="5" />分钟</label>
+                  <label id="fixed-dwell-field" class="param-field" title="每颗星的每根天线、每个频段必须连续保持此时长，释放后也需间隔此时长才能接回。0 表示不限">单天线最短驻留<input type="number" id="min-station-dwell" required min="0" max="60" step="1" value="5" />分钟</label>
                   <label class="param-field"><input type="checkbox" id="coverage-quality-enabled" checked /> 链路质量优化</label>
                   <label class="param-field"><input type="checkbox" id="coverage-fairness-enabled" checked /> 资源均衡优化</label>
                   <label class="param-field"><input type="checkbox" id="coverage-high-elevation" checked /> 高仰角优选</label>
                   <label class="param-field"><input type="checkbox" id="coverage-continuity-enabled" checked /> 减少天线切换</label>
                   <label class="param-field"><input type="checkbox" id="coverage-cross-station" checked /> 允许跨站联合接收</label>
-                  <span class="method-param-hint">全程须保持两路 Ka 和一路 S。建链或拆链耗时大于 0 的卫星，段内固定使用原天线。单天线驻留和重连间隔分别按频段计算。</span>
+                  <span class="method-param-hint" id="fixed-contact-hint">全程须保持两路 Ka 和一路 S。建链或拆链耗时大于 0 的卫星，段内固定使用原天线。单天线驻留和重连间隔分别按频段计算。</span>
                 </div>
               </details>
             </section>
@@ -541,6 +555,17 @@
                   <button type="reset" form="event-form" class="text-btn" id="event-reset-btn">重置</button>
                 </header>
                 <label class="control freeze-field">冻结截止（北京时间）<input type="datetime-local" id="freeze-time" required disabled /></label>
+                <label class="control">重排算法
+                  <select id="replan-method">
+                    <option value="">继承原计划</option>
+                    <option value="lexicographic">词典序优化</option>
+                    <option value="weighted_sum">加权求和</option>
+                    <option value="epsilon">ε 约束</option>
+                    <option value="pareto_scan">ε约束前沿</option>
+                    <option value="nsga2">NSGA-II</option>
+                    <option value="nsga3">NSGA-III</option>
+                  </select>
+                </label>
                 <form id="event-form">
                   <label class="control">事件类型<select id="event-kind">
                     <option value="rain">强降雨</option><option value="gust">强阵风</option>
@@ -562,7 +587,7 @@
                   自动识别会扫描当前计划的天气快照，将识别到的全部强天气事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
                 </p>
                 <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
-                <p class="wx-note">冻结截止前的安排保持不变。重排沿用原计划的算法和参数，优先调整受影响的卫星。</p>
+                <p class="wx-note">冻结截止前的安排保持不变。可选择重排算法；未选择时沿用原计划。接力交接和冻结链路继续锁定。</p>
                 <div class="event-queue-box">
                   <div class="event-queue-head">
                     <strong>事件队列</strong>
@@ -655,9 +680,9 @@
               <option value="replan_stable">稳定性词典序</option>
               <option value="weighted_sum">加权求和</option>
               <option value="epsilon">ε 约束</option>
-              <option value="pareto_scan">帕累托扫描</option>
-              <option value="nsga2">NSGA-II</option>
-              <option value="nsga3">NSGA-III</option>
+              <option value="pareto_scan">ε约束前沿</option>
+              <option value="nsga2">NSGA-II（直排实验）</option>
+              <option value="nsga3">NSGA-III（直排实验）</option>
             </select></label>
             <label>计划类型<select id="history-type-filter">
               <option value="">全部</option><option value="initial">初始计划</option><option value="replan">动态重排</option>
@@ -1511,6 +1536,15 @@
               <span class="inline-note-mark">i</span>
               数值越高优先级越高。优先级用于设定链路质量权重和调度偏好，不会取消 2Ka+1S 的完整建链要求。
             </div>
+          </section>
+          <section class="form-section">
+            <h4>每日差异化计划</h4>
+            <div class="inline-note">
+              <span class="inline-note-mark">i</span>
+              按北京时间自然日覆盖默认需求。未设置的日期继续使用上方的卫星默认值；已设置的日期使用当天的建链时长和高仰角要求。
+            </div>
+            <div id="satellite-daily-plan-list" class="daily-plan-list"></div>
+            <button class="btn btn-ghost" id="satellite-add-day-plan" type="button">添加日期计划</button>
           </section>
           <section class="form-section">
             <div class="field">

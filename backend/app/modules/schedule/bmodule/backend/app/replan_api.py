@@ -15,6 +15,10 @@ router = APIRouter(prefix="/replan", tags=["动态重排"])
 class ReplanRequest(BaseModel):
     parent_plan_id: str
     event: ReplanEvent
+    method: Literal[
+        "lexicographic", "weighted_sum", "epsilon",
+        "pareto_scan", "nsga2", "nsga3",
+    ] | None = None
     freeze_before_utc: str | None = None
     expand_scope: bool = False
     compact_response: bool = False
@@ -47,6 +51,7 @@ def execute_replan_endpoint(payload: ReplanRequest, request: Request) -> dict:
                 scope=payload.scope,
                 cache_state=request.app.state,
                 compact_response=payload.compact_response,
+                method=payload.method,
             )
         else:
             if payload.event.kind == "demand":

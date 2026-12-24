@@ -364,6 +364,14 @@ def _affected_satellites(
                 elif event.kind == "antenna":
                     if link.get("antenna_id") == event.antenna_id:
                         affected.add(segment["satellite_id"])
+    # A receiving dish is already busy while acquiring and shadowing.
+    for handoff in parent_plan.get("relay_events", []):
+        if (_parse_utc(handoff["setup_utc"]) < window_end
+                and _parse_utc(handoff["release_utc"]) > window_start):
+            for side in ("from", "to"):
+                if ((event.antenna_id and event.antenna_id == handoff[side+"_antenna_id"])
+                        or (event.station_id and event.station_id == handoff[side+"_station_id"])):
+                    affected.add(handoff["satellite_id"])
     return affected
 
 
@@ -934,6 +942,7 @@ def execute_coverage_replan(
     scope: str = "local",
     cache_state=None,
     compact_response: bool = False,
+    method: str | None = None,
 ) -> dict[str, Any]:
     started = monotonic()
     parent_plan = parent_record.get("plan") or {}
@@ -1028,6 +1037,18 @@ def execute_coverage_replan(
         )
         for row in parent_plan.get("days") or []
     }
+    parent_high_thresholds = {
+        (row["satellite_id"], row["date"]): float(
+            row.get("high_elevation_min_deg")
+            or getattr(
+                satellite_by_id_for_high.get(row["satellite_id"]),
+                "high_elevation_min_deg",
+                30.0,
+            )
+            or 30.0
+        )
+        for row in parent_plan.get("days") or []
+    }
     remaining_high_targets = {
         key: max(0, target - frozen_high.get(key, 0))
         for key, target in parent_high_targets.items()
@@ -1037,13 +1058,17 @@ def execute_coverage_replan(
         key: max(0, target - frozen_coverage.get(key, 0))
         for key, target in target_by_key.items()
     }
-    remaining_hours = max(1, int(math.ceil((plan_end - freeze_before).total_seconds() / 3600)))
+    relay = parent_plan.get("relay")
+    # For MBB a standby reservation can cross the freeze before the first
+    # payload minute. Keep full-day endpoints and pin the physical prefix.
+    orbit_from = plan_start if relay else freeze_before
+    remaining_hours = max(1, int(math.ceil((plan_end - orbit_from).total_seconds() / 3600)))
     modified_resources = modified_resources.model_copy(update={"updated_at": _now_utc()})
     planning_solver = planning_modified.model_copy(update={"updated_at": _now_utc()})
     # A replan needs ground tracks only. RF and weather are recomputed from
     # this event's snapshot even on a cache hit.
     orbit_start = monotonic()
-    scene_key = (format_utc(freeze_before), remaining_hours, STEP_S,
+    scene_key = (format_utc(orbit_from), remaining_hours, STEP_S,
                  tuple((s.id, s.tle_line1, s.tle_line2) for s in planning_solver.satellites))
     previous, scene = getattr(cache_state, "replan_scene", (None, None))
     if previous != scene_key:
@@ -1059,7 +1084,12 @@ def execute_coverage_replan(
         modified_weather = deepcopy(parent_weather)
         modified_weather["hours"] = modified_hours
     parent_params = parent_plan.get("optimizer_parameters") or {}
-    method = parent_plan.get("method") or parent_plan.get("optimization_method") or "lexicographic"
+    inherited_method = (
+        parent_plan.get("method")
+        or parent_plan.get("optimization_method")
+        or "lexicographic"
+    )
+    method = method or inherited_method
     if method not in {"lexicographic", "weighted_sum", "epsilon", "pareto_scan", "nsga2", "nsga3"}:
         method = "lexicographic"
     inherited_weights = parent_plan.get("optimization_weights") or parent_params.get("weights") or None
@@ -1146,12 +1176,34 @@ def execute_coverage_replan(
             )
             for minute in range(max(0, remaining_minutes))
         ]
+    relay_context = None
+    if relay:
+        runs = defaultdict(dict)
+        for segment in parent_plan["coverage_segments"]:
+            for sample in segment["samples"]:
+                moment = _sample_time(sample)
+                minute = int((moment-plan_start).total_seconds() // STEP_S)
+                day = runs[segment["satellite_id"], _day_of(moment)]
+                for link in sample["links"]:
+                    lane = link["antenna_id"], link["band"]
+                    day[lane] = min(day.get(lane, (minute,))[0], minute), minute + 1
+        pinned_edges = defaultdict(list)
+        for e in parent_plan.get("relay_events", []):
+            if e["satellite_id"] in locked_assignments or _parse_utc(e["setup_utc"]) < freeze_before:
+                when = _parse_utc(e["switch_utc"])
+                pinned_edges[e["satellite_id"], _day_of(when)].append((
+                    e["from_antenna_id"], e["to_antenna_id"], e["band"],
+                    int((when-plan_start).total_seconds() // STEP_S)))
+        relay_context = {"runs": runs, "pinned_edges": pinned_edges, "locked": set(locked_assignments),
+                         "cut": int((freeze_before - plan_start).total_seconds() // STEP_S)}
     new_plan = solve_link_coverage(
         scene,
         planning_solver,
         modified_resources,
-        start_utc=format_utc(freeze_before),
+        start_utc=format_utc(orbit_from),
         hours=remaining_hours,
+        relay=relay,
+        relay_context=relay_context,
         weather_enabled=weather_enabled,
         weather_snapshot=modified_weather,
         method=method,
@@ -1163,8 +1215,9 @@ def execute_coverage_replan(
         min_link_duration_s=inherited_min_link_s,
         max_solver_seconds=inherited_max_solver_s,
         weights=inherited_weights,
-        daily_requirements=remaining_targets,
-        high_elevation_requirements=remaining_high_targets,
+                daily_requirements=target_by_key if relay else remaining_targets,
+                high_elevation_requirements=parent_high_targets if relay else remaining_high_targets,
+                high_elevation_thresholds=parent_high_thresholds,
         quality_enabled=inherited_quality,
         fairness_enabled=inherited_fairness,
         high_elevation_enabled=inherited_high_elevation,
@@ -1177,11 +1230,32 @@ def execute_coverage_replan(
             if inherited_station_switch_cap is not None
             else None
         ),
-        initial_state=initial_state,
-        locked_assignments=locked_assignments,
+        initial_state=None if relay else initial_state,
+        locked_assignments=None if relay else locked_assignments,
     )
     if new_plan.get("error"):
         raise ReplanError(f"重排求解失败：{new_plan['error']}")
+    if relay:
+        for e in parent_plan.get("relay_events", []):
+            if (e["satellite_id"] in locked_assignments or _parse_utc(e["setup_utc"]) < freeze_before) and e not in new_plan["relay_events"]:
+                raise ReplanError("接力重排改变了已经开始的交接，已保留原计划")
+        # Reuse the normal merge routine, retaining the original measurements
+        # and absolute timestamps for already executed payload.
+        future = _parent_future_assignments(new_plan, plan_start, plan_end)
+        original = _parent_future_assignments(parent_plan, plan_start, plan_end)
+        for sat in planning_solver.satellites:
+            sid = sat.id
+            until = remaining_hours * 60 if sid in locked_assignments else relay_context["cut"]
+            def frozen(table):
+                return {t: sorted(map(tuple, row["links"])) for t, row in table.get(sid, {}).items()
+                        if t < until}
+            if frozen(original) != frozen(future):
+                raise ReplanError("接力重排改变了冻结或锁定链路，已保留原计划")
+        for segment in new_plan["coverage_segments"]:
+            segment["samples"] = [x for x in segment["samples"] if _sample_time(x) >= freeze_before]
+        for segment in new_plan["antenna_segments"]:
+            if _parse_utc(segment["start_utc"]) < freeze_before < _parse_utc(segment["end_utc"]):
+                segment["start_utc"] = _iso(freeze_before)
     final_plan = _build_player_plan(
         parent_record=parent_record,
         parent_plan=parent_plan,
@@ -1193,6 +1267,11 @@ def execute_coverage_replan(
         freeze_before=freeze_before,
         event=event,
     )
+    if relay:
+        final_plan["relay"] = relay
+        final_plan["relay_events"] = new_plan["relay_events"]
+        final_plan["metrics"]["relay_count"] = len(final_plan["relay_events"])
+        final_plan["boundary_validation"] = new_plan["boundary_validation"]
     final_plan["weather"] = modified_weather
     final_plan["replan_scope"] = effective_scope
     final_plan["affected_satellites"] = sorted(direct_affected)

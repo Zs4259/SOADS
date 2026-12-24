@@ -362,4 +362,3 @@ def create_app(
         return FileResponse(index_file)
 
     return app
-

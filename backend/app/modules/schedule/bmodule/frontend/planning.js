@@ -12,6 +12,7 @@
     updatedAt: null,
     selectedSatelliteId: null,
     editingSatelliteId: null,
+    satelliteDailyPlans: [],
     search: '',
     saving: false,
   };
@@ -199,6 +200,9 @@
         </div>
         <div class="station-card-foot">
           <span class="badge badge-muted">每日最低 ${formatDuration(satellite.daily_min_link_s)}</span>
+          ${satellite.daily_plans?.length
+            ? `<span class="badge badge-ka">按日计划 ${satellite.daily_plans.length} 天</span>`
+            : ''}
           <span class="badge badge-muted">建链 ${Number(satellite.link_setup_s || 0)} s · 拆链 ${Number(satellite.link_teardown_s || 0)} s</span>
           ${Number(satellite.high_elevation_min_duration_s) > 0
             ? `<span class="badge badge-ka">高仰角 ≥${formatNumber(satellite.high_elevation_min_deg, 1)}° 至少 ${formatDuration(satellite.high_elevation_min_duration_s)}</span>`
@@ -367,8 +371,148 @@
       ['倾角', `${formatNumber(satellite.inclination_deg, 3)}°`],
       ['周期', `${formatNumber(satellite.period_min, 2)} min`],
     ];
+    if (satellite.daily_plans?.length) {
+      chips.push(['每日计划', `${satellite.daily_plans.length} 天`]);
+    }
     return chips.map(([label, value]) =>
       `<span class="chip">${label} <b>${escapeHtml(value)}</b></span>`).join('');
+  }
+
+  function splitDuration(seconds) {
+    const total = Math.max(0, Number(seconds) || 0);
+    return {
+      hours: Math.floor(total / 3600),
+      minutes: Math.floor((total % 3600) / 60),
+    };
+  }
+
+  function dailyPlanFromApi(plan) {
+    const daily = splitDuration(plan.daily_min_link_s);
+    const high = splitDuration(plan.high_elevation_min_duration_s);
+    return {
+      date: plan.date || '',
+      daily_hours: daily.hours,
+      daily_minutes: daily.minutes,
+      high_deg: Number(plan.high_elevation_min_deg || 30),
+      high_hours: high.hours,
+      high_minutes: high.minutes,
+    };
+  }
+
+  function renderSatelliteDailyPlans() {
+    const list = byId('satellite-daily-plan-list');
+    if (!list) return;
+    if (!state.satelliteDailyPlans.length) {
+      list.innerHTML = '<span class="empty-state">暂无按日计划，全部日期使用上方默认值。</span>';
+      return;
+    }
+    list.innerHTML = state.satelliteDailyPlans.map((plan, index) => `
+      <div class="daily-plan-row" data-plan-index="${index}">
+        <div class="field">
+          <label>日期（北京）</label>
+          <input type="date" data-plan-field="date" value="${escapeHtml(plan.date)}" required />
+        </div>
+        <div class="field">
+          <label>最低建链（时）</label>
+          <input type="number" min="4" max="24" step="1" data-plan-field="daily_hours" value="${Number(plan.daily_hours) || 0}" />
+        </div>
+        <div class="field">
+          <label>分钟</label>
+          <input type="number" min="0" max="59" step="1" data-plan-field="daily_minutes" value="${Number(plan.daily_minutes) || 0}" />
+        </div>
+        <div class="field">
+          <label>高仰角门槛（°）</label>
+          <input type="number" min="1" max="90" step="1" data-plan-field="high_deg" value="${Number(plan.high_deg) || 30}" />
+        </div>
+        <div class="field">
+          <label>高仰角（时）</label>
+          <input type="number" min="0" max="24" step="1" data-plan-field="high_hours" value="${Number(plan.high_hours) || 0}" />
+        </div>
+        <div class="field">
+          <label>分钟</label>
+          <input type="number" min="0" max="59" step="1" data-plan-field="high_minutes" value="${Number(plan.high_minutes) || 0}" />
+        </div>
+        <button class="text-btn daily-plan-remove" type="button" data-remove-daily-plan>移除</button>
+      </div>
+    `).join('');
+  }
+
+  function dailyPlanDefaults() {
+    let daily = 14400;
+    let high = 0;
+    try {
+      daily = readDailySeconds('satellite-daily-hours', 'satellite-daily-minutes');
+    } catch (error) {
+      // The main form may be temporarily invalid while the user is editing.
+    }
+    try {
+      high = readDailySeconds(
+        'satellite-high-el-hours',
+        'satellite-high-el-minutes',
+        '每日高仰角最低时长',
+      );
+    } catch (error) {
+      // Use zero while the main form is invalid.
+    }
+    const dailyParts = splitDuration(daily);
+    const highParts = splitDuration(Math.min(high, daily));
+    return {
+      date: '',
+      daily_hours: Math.max(4, dailyParts.hours),
+      daily_minutes: dailyParts.minutes,
+      high_deg: Number(byId('satellite-high-el-deg')?.value) || 30,
+      high_hours: highParts.hours,
+      high_minutes: highParts.minutes,
+    };
+  }
+
+  function handleDailyPlanInput(event) {
+    const field = event.target.dataset.planField;
+    if (!field) return;
+    const row = event.target.closest('[data-plan-index]');
+    if (!row) return;
+    const plan = state.satelliteDailyPlans[Number(row.dataset.planIndex)];
+    if (plan) plan[field] = event.target.value;
+  }
+
+  function readSatelliteDailyPlans() {
+    const output = [];
+    const seen = new Set();
+    for (const plan of state.satelliteDailyPlans) {
+      const date = String(plan.date || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw new Error('每日计划必须填写完整日期（年-月-日）');
+      }
+      if (seen.has(date)) throw new Error(`每日计划日期重复：${date}`);
+      seen.add(date);
+      const readPart = (value, label, minimum, maximum) => {
+        const number = Number(value);
+        if (!Number.isInteger(number) || number < minimum || number > maximum) {
+          throw new Error(`${date} 的${label}不合法`);
+        }
+        return number;
+      };
+      const dailyHours = readPart(plan.daily_hours, '最低建链小时', 4, 24);
+      const dailyMinutes = readPart(plan.daily_minutes, '最低建链分钟', 0, 59);
+      const highHours = readPart(plan.high_hours, '高仰角小时', 0, 24);
+      const highMinutes = readPart(plan.high_minutes, '高仰角分钟', 0, 59);
+      const highDeg = Number(plan.high_deg);
+      if (!Number.isFinite(highDeg) || highDeg < 1 || highDeg > 90) {
+        throw new Error(`${date} 的高仰角门槛不合法`);
+      }
+      const dailySeconds = dailyHours * 3600 + dailyMinutes * 60;
+      const highSeconds = highHours * 3600 + highMinutes * 60;
+      if (highSeconds > dailySeconds) {
+        throw new Error(`${date} 的高仰角最低时长不能超过当日最低建链时长`);
+      }
+      output.push({
+        date,
+        daily_min_link_s: dailySeconds,
+        high_elevation_min_deg: highDeg,
+        high_elevation_min_duration_s: highSeconds,
+      });
+    }
+    return output;
   }
 
   function openSatelliteDialog(satelliteId) {
@@ -403,6 +547,8 @@
     setValue('satellite-priority-ka1', Number(satellite.link_priority?.ka1 || 2));
     setValue('satellite-priority-ka2', Number(satellite.link_priority?.ka2 || 2));
     setValue('satellite-priority-s', Number(satellite.link_priority?.s || 1));
+    state.satelliteDailyPlans = (satellite.daily_plans || []).map(dailyPlanFromApi);
+    renderSatelliteDailyPlans();
     byId('satellite-tle-summary').innerHTML = satelliteSummary(satellite);
     const dialog = byId('satellite-dialog');
     if (dialog && !dialog.open) dialog.showModal();
@@ -457,6 +603,7 @@
           ka2: Number(byId('satellite-priority-ka2').value) || 2,
           s: Number(byId('satellite-priority-s').value) || 1,
         },
+        daily_plans: readSatelliteDailyPlans(),
         notes: byId('satellite-notes').value.trim(),
       };
     } catch (error) {
@@ -565,6 +712,22 @@
     if (list) {
       list.addEventListener('click', handleSatelliteClick);
       list.addEventListener('keydown', handleSatelliteKeydown);
+    }
+    byId('satellite-add-day-plan')?.addEventListener('click', () => {
+      state.satelliteDailyPlans.push(dailyPlanDefaults());
+      renderSatelliteDailyPlans();
+    });
+    const dailyPlanList = byId('satellite-daily-plan-list');
+    if (dailyPlanList) {
+      dailyPlanList.addEventListener('input', handleDailyPlanInput);
+      dailyPlanList.addEventListener('change', handleDailyPlanInput);
+      dailyPlanList.addEventListener('click', (event) => {
+        if (!event.target.closest('[data-remove-daily-plan]')) return;
+        const row = event.target.closest('[data-plan-index]');
+        if (!row) return;
+        state.satelliteDailyPlans.splice(Number(row.dataset.planIndex), 1);
+        renderSatelliteDailyPlans();
+      });
     }
     byId('satellite-form')?.addEventListener('submit', saveSatellite);
     const panel = byId('task-panel-content');
