@@ -28,6 +28,20 @@ class AntennaCount(BaseModel):
     total: int = Field(default=0, ge=0)
 
 
+class AntennaStatus(BaseModel):
+    antenna_id: str = Field(min_length=1)
+    code: str | None = None
+    name: str | None = None
+    band_mode: str | None = None
+    enabled: bool = True
+    unavailable_now: bool = False
+    maintenance_count: int = Field(default=0, ge=0)
+    ka_frequency_ghz: float | None = None
+    ka_polarization: str | None = None
+    clear_sky_margin_db: float | None = None
+    min_remaining_margin_db: float | None = None
+
+
 class StationWeather(BaseModel):
     station_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -36,6 +50,11 @@ class StationWeather(BaseModel):
     alt_m: float | None = None
     region: str | None = None
     antennas: AntennaCount = Field(default_factory=AntennaCount)
+    antennas_total: int = Field(default=0, ge=0)
+    station_enabled: bool = True
+    station_outage_now: bool = False
+    station_outage_count: int = Field(default=0, ge=0)
+    antenna_status: list[AntennaStatus] = Field(default_factory=list)
     observed_at_utc: UtcDateTime | None = None
     precip_rate_mm_h: float | None = None
     wind_gust_ms: float | None = None
@@ -53,6 +72,15 @@ class StationWeather(BaseModel):
     forecast_max_gust_ms: float | None = None
     forecast_max_gust_at_utc: UtcDateTime | None = None
     forecast_source_name: str | None = None
+    rain_fade_max_24h_db: float | None = None
+    rain_fade_max_at_utc: UtcDateTime | None = None
+    rain_fade_remaining_margin_db: float | None = None
+    rain_fade_rate_mbps: float | None = None
+    rain_fade_max_rate_mbps: float | None = None
+    rain_fade_antenna_id: str | None = None
+    rain_fade_frequency_ghz: float | None = None
+    rain_fade_elevation_deg: float | None = None
+    rain_fade_severity: Severity = "info"
 
     @field_validator(
         "precip_rate_mm_h",
@@ -61,6 +89,10 @@ class StationWeather(BaseModel):
         "temperature_c",
         "forecast_max_rain_mm_h",
         "forecast_max_gust_ms",
+        "rain_fade_max_24h_db",
+        "rain_fade_remaining_margin_db",
+        "rain_fade_rate_mbps",
+        "rain_fade_max_rate_mbps",
         mode="before",
     )
     @classmethod

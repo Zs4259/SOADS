@@ -128,8 +128,15 @@ def test_overview_endpoint_and_artifacts_written(client, demo_config):
     assert summary["headline"]
     assert len(summary["kpis"]) <= 6
     # 告警：critical 在前，随后 warning、watch
-    assert [a["severity"] for a in body["alerts"]] == ["critical", "warning", "watch", "watch"]
-    assert body["alert_counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
+    assert [a["severity"] for a in body["alerts"]] == [
+        "critical",
+        "critical",
+        "critical",
+        "warning",
+        "watch",
+        "watch",
+    ]
+    assert body["alert_counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 3}
     for alert in body["alerts"]:
         assert alert["deep_link"].startswith("/m/weather")
         assert ISO_Z.match(alert["valid_from_utc"]) and ISO_Z.match(alert["valid_to_utc"])
@@ -150,26 +157,33 @@ def test_alerts_endpoint_filters_and_validation(client):
     assert resp.status_code == 200
     body = resp.json()
     assert set(body.keys()) == {"items", "total", "generated_at_utc", "as_of_utc", "counts"}
-    assert body["total"] == 4
-    assert [a["severity"] for a in body["items"]] == ["critical", "warning", "watch", "watch"]
-    assert body["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
+    assert body["total"] == 6
+    assert [a["severity"] for a in body["items"]] == [
+        "critical",
+        "critical",
+        "critical",
+        "warning",
+        "watch",
+        "watch",
+    ]
+    assert body["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 3}
 
     critical = client.get("/api/v1/platform/alerts", params={"severity": "critical"}).json()
-    assert critical["total"] == 1
+    assert critical["total"] == 3
     assert critical["items"][0]["severity"] == "critical"
     # counts 是过滤前的全局计数
-    assert critical["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
+    assert critical["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 3}
 
     by_module = client.get("/api/v1/platform/alerts", params={"module_id": "weather"}).json()
-    assert by_module["total"] == 4
+    assert by_module["total"] == 6
     unknown = client.get("/api/v1/platform/alerts", params={"module_id": "orbit"}).json()
     assert unknown["total"] == 0 and unknown["items"] == []
-    assert unknown["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 1}
+    assert unknown["counts"] == {"info": 0, "watch": 2, "warning": 1, "critical": 3}
 
     limited = client.get("/api/v1/platform/alerts", params={"limit": 1}).json()
-    assert limited["total"] == 4 and len(limited["items"]) == 1
+    assert limited["total"] == 6 and len(limited["items"]) == 1
     assert limited["items"][0]["severity"] == "critical"
-    offset = client.get("/api/v1/platform/alerts", params={"limit": 1, "offset": 1}).json()
+    offset = client.get("/api/v1/platform/alerts", params={"limit": 1, "offset": 3}).json()
     assert offset["items"][0]["severity"] == "warning"
 
     bad_sev = client.get("/api/v1/platform/alerts", params={"severity": "fatal"})
@@ -231,7 +245,7 @@ def test_weather_overview_endpoint_demo(client):
     assert ksh["observed_at_utc"] == DEMO_AS_OF
     assert body["map"]["map_id"] == "weather.station_status"
     assert len(body["map"]["markers"]) == 4
-    assert body["alert_count"] == 4
+    assert body["alert_count"] == 6
     assert body["sources"][0]["name"] == "示例数据"
     assert "示例数据" in (body["notes"] or "")
 
@@ -245,7 +259,7 @@ def test_weather_refresh_endpoint_demo(client):
 
 
 def test_weather_series_endpoint(client):
-    for metric, unit, count in (("rain_rate", "mm/h", 72), ("wind_gust", "m/s", 72), ("rain_fade", "dB", 6)):
+    for metric, unit, count in (("rain_rate", "mm/h", 72), ("wind_gust", "m/s", 72), ("rain_fade", "dB", 72)):
         resp = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": metric})
         assert resp.status_code == 200, metric
         body = resp.json()
@@ -258,8 +272,8 @@ def test_weather_series_endpoint(client):
         assert "示例数据" in body["subtitle"]
         assert body["thresholds"]
     fade = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_fade"}).json()
-    assert fade["thresholds"] == [{"value": 6.0, "label": "链路余量", "severity": "critical"}]
-    assert fade["annotations"][0]["label"] == "峰值 8.9 dB"
+    assert fade["thresholds"] == [{"value": 6.0, "label": "Ka 余量耗尽", "severity": "critical"}]
+    assert fade["annotations"][0]["label"] == "峰值 31.5 dB"
     default = client.get("/api/v1/weather/series").json()
     assert "喀什" in default["subtitle"]
 

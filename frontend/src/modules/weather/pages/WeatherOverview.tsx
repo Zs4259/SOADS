@@ -30,6 +30,8 @@ import { RadarMap } from "../components/RadarMap";
 import { buildStationKpis } from "../kpis";
 import { resolveTrendWindow, TREND_WINDOWS, windowChartSpec } from "../trend";
 
+type AntennaStatusRow = NonNullable<StationWeather["antenna_status"]>[number];
+
 const METRIC_OPTIONS: { label: string; value: WeatherMetric }[] = [
   { label: "降雨率 mm/h", value: "rain_rate" },
   { label: "阵风 m/s", value: "wind_gust" },
@@ -88,7 +90,6 @@ export default function WeatherOverview() {
   const windowedSeries = useMemo(() => {
     const spec = seriesQuery.data;
     if (!spec) return undefined;
-    if (metric === "rain_fade") return spec;
     return windowChartSpec(spec, trendWindow.startMs, trendWindow.endMs, trendWindow.hours);
   }, [seriesQuery.data, metric, trendWindow.startMs, trendWindow.endMs, trendWindow.hours]);
   const stationKpis = useMemo(
@@ -162,9 +163,75 @@ export default function WeatherOverview() {
       render: (_, s) => <SeverityBadge severity={s.severity} />,
     },
     {
+      title: "站址 / 天线状态",
+      key: "facility_status",
+      render: (_, s) => (
+        <span>
+          {s.station_enabled ? "站启用" : "站停用"}
+          {s.station_outage_now ? " · 维护中" : ""}
+          {" · "}
+          {s.antennas?.total ?? 0}/{s.antennas_total ?? s.antennas?.total ?? 0} 天线启用
+          {(s.antenna_status ?? []).some((a) => a.unavailable_now) ? " · 有天线维护" : ""}
+        </span>
+      ),
+    },
+    {
+      title: "24h 最大雨衰 dB",
+      dataIndex: "rain_fade_max_24h_db",
+      key: "rain_fade_max_24h_db",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
+      title: "Ka 余量 dB",
+      dataIndex: "rain_fade_remaining_margin_db",
+      key: "rain_fade_remaining_margin_db",
+      align: "right",
+      render: (v: number | null) => num(v, 1),
+    },
+    {
       title: "实况来源",
       key: "source",
       render: (_, s) => s.source_name ?? "—",
+    },
+  ];
+
+  const antennaColumns: ColumnsType<AntennaStatusRow> = [
+    {
+      title: "天线",
+      key: "antenna",
+      render: (_, a) => `${a.name ?? a.antenna_id}（${a.band_mode ?? "—"}）`,
+    },
+    {
+      title: "状态",
+      key: "antenna_status",
+      render: (_, a) => (!a.enabled ? "停用" : a.unavailable_now ? "维护中" : "启用"),
+    },
+    {
+      title: "Ka 频率 GHz",
+      dataIndex: "ka_frequency_ghz",
+      key: "ka_frequency_ghz",
+      align: "right",
+      render: (v: number | null | undefined) => num(v, 1),
+    },
+    {
+      title: "极化",
+      dataIndex: "ka_polarization",
+      key: "ka_polarization",
+      render: (v: string | null | undefined) => v ?? "—",
+    },
+    {
+      title: "晴空余量 dB",
+      dataIndex: "clear_sky_margin_db",
+      key: "clear_sky_margin_db",
+      align: "right",
+      render: (v: number | null | undefined) => num(v, 1),
+    },
+    {
+      title: "维护记录",
+      dataIndex: "maintenance_count",
+      key: "maintenance_count",
+      align: "right",
     },
   ];
 
@@ -172,7 +239,7 @@ export default function WeatherOverview() {
     <div style={{ display: "grid", gap: 16 }}>
       <PageHeader
         title="气象态势监测"
-        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（站点来自调度中心；实况/预报来自 Open-Meteo；雷达 RainViewer）"
+        subtitle="多站降雨 / 阵风 / Ka 雨衰监测与分级告警（站点/天线来自调度中心；实况/预报来自 Open-Meteo；雷达 RainViewer）"
         asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -294,6 +361,58 @@ export default function WeatherOverview() {
               />
             </SectionCard>
             <SectionCard
+              title="站址与天线状态"
+              extra={
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  {selected ? `${selected.name}（${selected.station_id}）` : "—"}
+                </span>
+              }
+            >
+              {selected ? (
+                <div style={{ display: "grid", gap: 12 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "8px 18px",
+                      fontSize: 12,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <span>
+                      站址：{selected.lat_deg.toFixed(4)}, {selected.lon_deg.toFixed(4)}
+                    </span>
+                    <span>海拔：{selected.alt_m ?? "—"} m</span>
+                    <span>
+                      站址状态：{selected.station_enabled ? "启用" : "停用"}
+                      {selected.station_outage_now ? "（维护中）" : ""}
+                      {selected.station_outage_count ? ` · 维护记录 ${selected.station_outage_count}` : ""}
+                    </span>
+                    <span>
+                      天线：{selected.antennas?.total ?? 0}/
+                      {selected.antennas_total ?? selected.antennas?.total ?? 0} 启用
+                    </span>
+                    {selected.rain_fade_max_24h_db !== null &&
+                    selected.rain_fade_max_24h_db !== undefined ? (
+                      <span>
+                        24h 最大 Ka 雨衰：{num(selected.rain_fade_max_24h_db, 1)} dB（
+                        {selected.rain_fade_frequency_ghz ?? "—"} GHz，余量
+                        {num(selected.rain_fade_remaining_margin_db, 1)} dB）
+                      </span>
+                    ) : null}
+                  </div>
+                  <DataTable<AntennaStatusRow>
+                    rowKey="antenna_id"
+                    columns={antennaColumns}
+                    dataSource={selected.antenna_status ?? []}
+                    emptyText="暂无天线数据"
+                  />
+                </div>
+              ) : (
+                <span style={{ color: "var(--text-muted)" }}>—</span>
+              )}
+            </SectionCard>
+            <SectionCard
               title="趋势"
               extra={
                 <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -326,9 +445,9 @@ export default function WeatherOverview() {
                 {(spec) => <TimeSeriesChart spec={windowedSeries ?? spec} />}
               </QueryState>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
-                降雨率/阵风为未来 24~72 小时逐小时预报（Open-Meteo，页头可切换 24/48/72h 时间窗）；Ka
-                雨衰为短临雨衰预报（ITU-R P.838/P.618，30 GHz，最长 6h）；阈值线来自
-                config/modules/weather.yaml。
+                降雨率/阵风/Ka 雨衰均为未来 24~72 小时逐小时趋势（Open-Meteo 预报；页头可切换
+                24/48/72h 时间窗）。Ka 雨衰采用 ITU-R P.838/P.618 简化模型，频率、极化、晴空余量与速率档取自调度中心天线配置；
+                仰角取配置假设值。
               </div>
             </SectionCard>
           </>

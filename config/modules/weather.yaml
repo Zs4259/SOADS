@@ -14,10 +14,10 @@ weather:
     forecast_timeout_s: 15.0
     current_sources: "open_meteo"    # 实况固定使用 Open-Meteo
     forecast_sources: "open_meteo"   # 24h 预报固定使用 Open-Meteo
-    rain_fade_minutes: 360      # 短临雨衰预报最长 6 h
     rain_fade_elevation_deg: 30.0
-    rain_fade_frequencies: "20,30"
-    rain_fade_sources: "open_meteo"   # 需要真实 0°C 层雨顶高度（Open-Meteo freezing_level）
+    # 模块 B 运行时站点/天线不可用时使用的默认 Ka 雨衰参数（有 B 天线配置时以 B 为准）
+    rain_fade_default_frequency_ghz: 30.0
+    rain_fade_default_polarization: "circular"
   thresholds:
     rain_rate_watch_mm_h: 2.5
     rain_rate_warning_mm_h: 10.0

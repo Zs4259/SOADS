@@ -46,6 +46,7 @@ from app.core.timeutil import parse_utc, to_utc_z
 
 from . import schemas
 from . import open_meteo_forecast
+from . import rain_fade
 from . import station_source
 from .fixtures import demo_fixtures as fx
 
@@ -204,11 +205,46 @@ def _resolve_station(ctx: PlatformContext, station_id: str | None) -> station_so
 
 
 def _antenna_counts(station: station_source.WeatherStation) -> schemas.AntennaCount:
+    enabled = [antenna for antenna in station.antennas if antenna.enabled]
     return schemas.AntennaCount(
-        ka=len(station.ka_antenna_ids),
-        s=len(station.s_antenna_ids),
-        total=len(station.antenna_ids),
+        ka=sum(
+            1
+            for antenna in enabled
+            if antenna.ka_frequency_ghz is not None or antenna.band_mode in {"KA", "KAS"}
+        ),
+        s=sum(1 for antenna in enabled if antenna.band_mode in {"S", "KAS"}),
+        total=len(enabled),
     )
+
+
+def _fade_settings() -> dict[str, Any]:
+    up = _upstream_cfg()
+    th = thresholds()
+    return {
+        "elevation_deg": float(up.get("rain_fade_elevation_deg", 30.0)),
+        "default_frequency_ghz": float(up.get("rain_fade_default_frequency_ghz", 30.0)),
+        "default_polarization": str(up.get("rain_fade_default_polarization", "circular")),
+        "default_clear_sky_margin_db": float(th.get("rain_margin_db", 6.0)),
+    }
+
+
+def _antenna_statuses(station: station_source.WeatherStation) -> list[schemas.AntennaStatus]:
+    return [
+        schemas.AntennaStatus(
+            antenna_id=antenna.id,
+            code=antenna.code,
+            name=antenna.name,
+            band_mode=antenna.band_mode,
+            enabled=antenna.enabled,
+            unavailable_now=antenna.unavailable_now,
+            maintenance_count=antenna.maintenance_count,
+            ka_frequency_ghz=antenna.ka_frequency_ghz,
+            ka_polarization=antenna.ka_polarization,
+            clear_sky_margin_db=antenna.ka_clear_sky_margin_db,
+            min_remaining_margin_db=antenna.ka_min_remaining_margin_db,
+        )
+        for antenna in station.antennas
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -584,6 +620,7 @@ def _source_refs(ctx: PlatformContext, snapshot: dict[str, Any], stale: bool) ->
 
 def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schemas.StationWeather]:
     th = thresholds()
+    fade_settings = _fade_settings()
     raw_stations = snapshot.get("stations") or {}
     out: list[schemas.StationWeather] = []
     for station in station_source.list_stations(ctx):
@@ -609,15 +646,40 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
 
         fc_rain, fc_rain_at = _peak("precip_rate_mm_h")
         fc_gust, fc_gust_at = _peak("wind_gust_ms")
+        fade = rain_fade.analyze_station_rain_fade(
+            station,
+            fc_points,
+            elevation_deg=fade_settings["elevation_deg"],
+            default_frequency_ghz=fade_settings["default_frequency_ghz"],
+            default_polarization=fade_settings["default_polarization"],
+            default_clear_sky_margin_db=fade_settings["default_clear_sky_margin_db"],
+        )
+        fade_peak = None
+        if fade is not None:
+            candidates = [
+                point
+                for point in fade.points
+                if point.attenuation_db is not None and point.valid_at <= fc_cutoff
+            ]
+            if candidates:
+                fade_peak = max(candidates, key=lambda point: point.attenuation_db or 0.0)
+        fade_severity = (
+            rain_fade.fade_severity(fade.link, fade_peak.attenuation_db)
+            if fade is not None and fade_peak is not None
+            else "info"
+        )
         severity = _max_sev(
             rain_severity(rain, th),
             gust_severity(gust, th),
             rain_severity(fc_rain, th),
             gust_severity(fc_gust, th),
+            fade_severity,
         )
         source_name = cur.get("source")
         gust_source = (cur.get("field_sources") or {}).get("wind_gust_ms") or source_name
         status_label = f"降雨 {_fmt(rain)} mm/h · 阵风 {_fmt(gust)} m/s"
+        if fade_peak is not None:
+            status_label += f" · 24h最大雨衰 {_fmt(fade_peak.attenuation_db)} dB"
         out.append(
             schemas.StationWeather(
                 station_id=station.id,
@@ -627,6 +689,11 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
                 alt_m=station.alt_m,
                 region=station.region,
                 antennas=_antenna_counts(station),
+                antennas_total=len(station.antennas),
+                station_enabled=station.enabled,
+                station_outage_now=station.outage_now,
+                station_outage_count=station.outage_count,
+                antenna_status=_antenna_statuses(station),
                 observed_at_utc=_dt(cur.get("observed_at")),
                 precip_rate_mm_h=rain,
                 wind_gust_ms=gust,
@@ -644,6 +711,15 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
                 forecast_max_gust_ms=fc_gust,
                 forecast_max_gust_at_utc=fc_gust_at,
                 forecast_source_name=str(fc.get("source")) if fc.get("source") else None,
+                rain_fade_max_24h_db=fade_peak.attenuation_db if fade_peak else None,
+                rain_fade_max_at_utc=fade_peak.valid_at if fade_peak else None,
+                rain_fade_remaining_margin_db=fade_peak.remaining_margin_db if fade_peak else None,
+                rain_fade_rate_mbps=fade_peak.rate_mbps if fade_peak else None,
+                rain_fade_max_rate_mbps=fade.link.max_data_rate_mbps if fade is not None else None,
+                rain_fade_antenna_id=fade.link.antenna_id if fade is not None else None,
+                rain_fade_frequency_ghz=fade.link.frequency_ghz if fade is not None else None,
+                rain_fade_elevation_deg=fade.link.elevation_deg if fade is not None else None,
+                rain_fade_severity=fade_severity,
             )
         )
     return out
@@ -658,6 +734,11 @@ def _map_spec(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schema
             f"实况 {_fmt(st.precip_rate_mm_h)} mm/h · 阵风 {_fmt(st.wind_gust_ms)} m/s"
             f"（{st.source_name or '—'}）｜{hours}h 峰值 降雨 {_fmt(st.forecast_max_rain_mm_h)} mm/h · "
             f"阵风 {_fmt(st.forecast_max_gust_ms)} m/s"
+            f"｜站址{'启用' if st.station_enabled else '停用'}"
+            f"{'·维护中' if st.station_outage_now else ''}"
+            f" · 天线 {st.antennas.total}/{st.antennas_total} 启用"
+            f" · 24h 最大雨衰 {_fmt(st.rain_fade_max_24h_db)} dB"
+            f"（余量 {_fmt(st.rain_fade_remaining_margin_db)} dB）"
         )
         if demo:
             detail += "｜示例数据"
@@ -786,6 +867,50 @@ def _alerts(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.
                     deep_link=deep_link,
                 )
             )
+        # Ka 雨衰（24h 预报峰值，按 B 模块天线速率档分级）
+        fade_sev = st.rain_fade_severity
+        if fade_sev != "info" and st.rain_fade_max_24h_db is not None:
+            peak_at = st.rain_fade_max_at_utc or now
+            valid_to = max(peak_at + timedelta(hours=1), now + timedelta(hours=1))
+            fade_entities = [EntityRef(type="station", id=st.station_id)]
+            if st.rain_fade_antenna_id:
+                fade_entities.append(EntityRef(type="antenna", id=st.rain_fade_antenna_id))
+            detail_parts = [f"{st.rain_fade_max_24h_db:.2f} dB"]
+            if st.rain_fade_frequency_ghz is not None:
+                detail_parts.append(f"{st.rain_fade_frequency_ghz:g} GHz")
+            if st.rain_fade_remaining_margin_db is not None:
+                detail_parts.append(f"剩余余量 {st.rain_fade_remaining_margin_db:.2f} dB")
+            if st.rain_fade_rate_mbps is not None:
+                rate_text = f"可用速率 {st.rain_fade_rate_mbps:.0f} Mbps"
+                if st.rain_fade_max_rate_mbps is not None:
+                    rate_text += f"（最高 {st.rain_fade_max_rate_mbps:.0f} Mbps）"
+                detail_parts.append(rate_text)
+            metrics = {"peak_attenuation_db": round(st.rain_fade_max_24h_db, 3)}
+            if st.rain_fade_frequency_ghz is not None:
+                metrics["frequency_ghz"] = st.rain_fade_frequency_ghz
+            if st.rain_fade_remaining_margin_db is not None:
+                metrics["remaining_margin_db"] = round(st.rain_fade_remaining_margin_db, 3)
+            if st.rain_fade_max_rate_mbps is not None:
+                metrics["max_data_rate_mbps"] = st.rain_fade_max_rate_mbps
+            out.append(
+                Alert(
+                    id=f"weather:rain-fade:{st.station_id}:{st.rain_fade_antenna_id or 'ka'}",
+                    module_id=MODULE_ID,
+                    severity=fade_sev,
+                    title=f"{st.name}站 Ka 雨衰达到{_SEV_LABEL[fade_sev]}阈值（{st.rain_fade_max_24h_db:.1f} dB）{tag}",
+                    description=(
+                        f"未来24小时 Ka 雨衰峰值 {', '.join(detail_parts)}。"
+                        f"数据来源：{'示例数据' if demo else 'Open-Meteo 逐小时预报 + ITU-R P.838/P.618 简化模型（天线参数来自调度中心）'}。"
+                    ),
+                    raised_at_utc=now,
+                    valid_from_utc=now,
+                    valid_to_utc=valid_to,
+                    entities=fade_entities,
+                    metrics=metrics,
+                    sources=sources,
+                    deep_link=deep_link,
+                )
+            )
     order = {"critical": 0, "warning": 1, "watch": 2, "info": 3}
     out.sort(key=lambda a: (order.get(a.severity, 9), a.id))
     return out
@@ -852,7 +977,7 @@ def _kpis(items: list[schemas.StationWeather], alerts: list[Alert]) -> list[KpiI
         KpiItem(
             key="alert_count", label="当前有效告警",
             value=len(alerts), unit="条", severity=alert_sev,
-            hint="降雨/阵风告警（实况与预报峰值）",
+            hint="降雨/阵风/Ka 雨衰告警（实况与预报峰值）",
         ),
     ]
 
@@ -984,57 +1109,31 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
             annotations=annotations,
         )
     if metric == "rain_fade":
-        minutes = int(up.get("rain_fade_minutes", 360))
-        step = 60
-        if ctx.demo_mode:
-            t0 = ctx.now_utc.replace(minute=0, second=0, microsecond=0)
-            raw_fade = fx.demo_rain_fade(station.id, t0, max(1, minutes // 60))
-            subtitle = f"{station.name}（{station.id}） · 示例数据"
-        else:
-            freqs = [
-                float(x)
-                for x in str(up.get("rain_fade_frequencies", "20,30")).split(",")
-                if x.strip()
-            ]
-            fade_sources = [
-                x.strip() for x in str(up.get("rain_fade_sources", "open_meteo")).split(",") if x.strip()
-            ]
-            data = env_data.get_env_service(ctx.config).rain_forecast(
-                lat=station.lat_deg,
-                lon=station.lon_deg,
-                minutes=minutes,
-                step_minutes=step,
-                elevation_deg=float(up.get("rain_fade_elevation_deg", 30.0)),
-                frequencies_ghz=freqs,
-                station_altitude_m_asl=station.alt_m if station.alt_m is not None else 0.0,
-                sources=fade_sources,
+        snapshot, stale = get_snapshot(ctx)
+        demo = bool(snapshot.get("demo_mode"))
+        raw = ((snapshot.get("stations") or {}).get(station.id) or {})
+        forecast = raw.get("forecast") or {}
+        settings = _fade_settings()
+        fade = rain_fade.analyze_station_rain_fade(
+            station,
+            forecast.get("points") or [],
+            elevation_deg=settings["elevation_deg"],
+            default_frequency_ghz=settings["default_frequency_ghz"],
+            default_polarization=settings["default_polarization"],
+            default_clear_sky_margin_db=settings["default_clear_sky_margin_db"],
+        )
+        if fade is None:
+            return ChartSpec(
+                chart_id="weather.rain_fade",
+                title=f"未来{horizon_hours}小时 Ka 雨衰趋势",
+                subtitle=f"{station.name}（{station.id}） · 无可用 Ka 天线",
+                y_axis=YAxis(label="雨衰", unit="dB"),
+                series=[ChartSeries(id="attenuation", label="雨衰", type="line", points=[])],
+                thresholds=[],
+                annotations=[],
             )
-            raw_fade = []
-            fade_warnings: list[str] = []
-            for p in data.get("points") or []:
-                if not isinstance(p, dict):
-                    continue
-                att: float | None = None
-                ra = p.get("rain_attenuation") if isinstance(p.get("rain_attenuation"), dict) else {}
-                for band in ra.get("bands") or []:
-                    if isinstance(band, dict) and abs((_num(band.get("frequency_ghz")) or 0.0) - 30.0) < 0.01:
-                        att = _num(band.get("attenuation_db"))
-                        break
-                for w in ra.get("warnings") or []:
-                    if isinstance(w, str) and w and w not in fade_warnings:
-                        fade_warnings.append(w)
-                raw_fade.append({"valid_at": p.get("valid_at"), "attenuation_db_30ghz": att})
-            subtitle = f"{station.name}（{station.id}） · 短临雨衰预报（ITU-R P.838/P.618，30 GHz）"
-            if fade_warnings:
-                subtitle += " · " + "；".join(fade_warnings[:2])
-        pts_raw = []
-        for p in raw_fade:
-            t = _dt(p.get("valid_at"))
-            if t is not None:
-                pts_raw.append((t, _num(p.get("attenuation_db_30ghz"))))
-        points = _clean_points(pts_raw)
-        margin = float(th.get("rain_margin_db", 6.0))
-        annotations = []
+        points = _clean_points([(p.valid_at, p.attenuation_db) for p in fade.points])
+        annotations: list[ChartAnnotation] = []
         valued = [(p.value, p.time_utc) for p in points if p.value is not None]
         if valued:
             peak_v, peak_t = max(valued, key=lambda x: x[0])
@@ -1043,16 +1142,34 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
                     ChartAnnotation(
                         time_utc=peak_t,
                         label=f"峰值 {peak_v:.1f} dB",
-                        severity="critical" if peak_v >= margin else "warning",
+                        severity=rain_fade.fade_severity(fade.link, peak_v),
                     )
                 )
+        source = forecast.get("source") or "—"
+        if demo:
+            subtitle = (
+                f"{station.name}（{station.id}） · 示例数据 · Ka 天线 {fade.link.antenna_id} · "
+                f"仰角 {fade.link.elevation_deg:g}°"
+            )
+        else:
+            subtitle = (
+                f"{station.name}（{station.id}） · {horizon_hours}h 预报（{source}） · "
+                f"Ka 天线 {fade.link.antenna_id} · {fade.link.frequency_ghz:g} GHz · "
+                f"仰角 {fade.link.elevation_deg:g}°"
+            )
+            if stale:
+                subtitle += " · 上次结果"
+        subtitle += " · ITU-R P.838/P.618 简化（工程估算）"
         return ChartSpec(
             chart_id="weather.rain_fade",
-            title=f"未来{max(1, minutes // 60)}小时 Ka 雨衰预报（30 GHz）",
+            title=f"未来{horizon_hours}小时 Ka 雨衰趋势（{fade.link.frequency_ghz:g} GHz）",
             subtitle=subtitle,
             y_axis=YAxis(label="雨衰", unit="dB"),
             series=[ChartSeries(id="attenuation", label="雨衰", type="line", points=points)],
-            thresholds=[ChartThreshold(value=margin, label="链路余量", severity="critical")],
+            thresholds=[
+                ChartThreshold(value=value, label=label, severity=severity)
+                for value, label, severity in rain_fade.rain_fade_thresholds(fade.link)
+            ],
             annotations=annotations,
         )
     raise AppError("BAD_REQUEST", 400, "参数不合法", "metric 仅支持 rain_rate / wind_gust / rain_fade")
@@ -1223,38 +1340,6 @@ def get_basemap_tile(ctx: PlatformContext, z: int, x: int, y: int) -> tuple[byte
 # 产物、摘要与告警
 # --------------------------------------------------------------------------
 
-def _forecast_rain_fade_peak(
-    ctx: PlatformContext, station, raw: dict[str, Any]
-) -> tuple[float | None, datetime | None]:
-    """从快照 24h 预报逐小时点离线计算 Ka（30 GHz）雨衰峰值（ITU-R P.838/P.618，不访问网络）。"""
-    from app.vendor.envsvc.services.rain_attenuation import estimate_rain_attenuation
-
-    up = _upstream_cfg()
-    elevation = float(up.get("rain_fade_elevation_deg", 30.0))
-    forecast = raw.get("forecast") or {}
-    cutoff = ctx.now_utc + timedelta(hours=_forecast_hours())
-    peak_db: float | None = None
-    peak_at: datetime | None = None
-    for point in forecast.get("points") or []:
-        valid_at = _dt(point.get("valid_at"))
-        rate = _num(point.get("precip_rate_mm_h"))
-        if valid_at is None or rate is None or valid_at > cutoff:
-            continue
-        result = estimate_rain_attenuation(
-            rain_rate_mm_h=rate,
-            rain_height_m_asl=_num(point.get("freezing_level_m_asl")),
-            station_altitude_m_asl=station.alt_m if station.alt_m is not None else 0.0,
-            elevation_deg=elevation,
-            frequencies_ghz=[30.0],
-            latitude=station.lat_deg,
-        )
-        band = result.bands[0] if result and result.bands else None
-        value = _num(getattr(band, "attenuation_db", None))
-        if value is not None and (peak_db is None or value > peak_db):
-            peak_db, peak_at = value, valid_at
-    return peak_db, peak_at
-
-
 def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schemas.StationWeather]) -> None:
     """写入站点气象风险清单产物 var/artifacts/weather/station_risk.json（随快照刷新覆盖，供首页索引与 AI 上下文读取）。"""
     demo = bool(snapshot.get("demo_mode"))
@@ -1268,15 +1353,8 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
         )
     else:
         summary_text = "各站点当前与预报均未达到关注阈值"
-    stations_by_id = {st.id: st for st in station_source.list_stations(ctx)}
-    raw_stations = snapshot.get("stations") or {}
     payload_items = []
     for s in ordered:
-        station = stations_by_id.get(s.station_id)
-        raw = raw_stations.get(s.station_id) or {}
-        fade_db, fade_at = (
-            _forecast_rain_fade_peak(ctx, station, raw) if station is not None else (None, None)
-        )
         payload_items.append(
             {
                 "station_id": s.station_id,
@@ -1286,10 +1364,15 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
                 "wind_gust_ms": s.wind_gust_ms,
                 "forecast_max_rain_mm_h": s.forecast_max_rain_mm_h,
                 "forecast_max_gust_ms": s.forecast_max_gust_ms,
-                "forecast_max_rain_fade_db": round(fade_db, 3) if fade_db is not None else None,
-                "forecast_max_rain_fade_at_utc": to_utc_z(fade_at) if fade_at is not None else None,
+                "forecast_max_rain_fade_db": s.rain_fade_max_24h_db,
+                "forecast_max_rain_fade_at_utc": (
+                    to_utc_z(s.rain_fade_max_at_utc) if s.rain_fade_max_at_utc is not None else None
+                ),
             }
         )
+    fade_frequencies = sorted(
+        {s.rain_fade_frequency_ghz for s in ordered if s.rain_fade_frequency_ghz is not None}
+    )
     try:
         artifact_store.write(
             MODULE_ID,
@@ -1301,7 +1384,9 @@ def _ensure_artifact(ctx: PlatformContext, snapshot: dict[str, Any], items: list
                 "data": {
                     "items": payload_items,
                     "forecast_window_hours": _forecast_hours(),
-                    "rain_fade_frequency_ghz": 30.0,
+                    "rain_fade_frequency_ghz": (
+                        fade_frequencies[0] if fade_frequencies else 30.0
+                    ),
                     "demo_mode": demo,
                 },
                 "sources": _source_refs(ctx, snapshot, stale=False),
@@ -1349,7 +1434,9 @@ def _summary_from_snapshot(
             Finding(
                 text=(
                     f"{prefix}{s.name}站：实况降雨 {_fmt(s.precip_rate_mm_h)} mm/h、阵风 {_fmt(s.wind_gust_ms)} m/s；"
-                    f"{hours}h 预报峰值降雨 {_fmt(s.forecast_max_rain_mm_h)} mm/h、阵风 {_fmt(s.forecast_max_gust_ms)} m/s"
+                    f"{hours}h 预报峰值降雨 {_fmt(s.forecast_max_rain_mm_h)} mm/h、阵风 {_fmt(s.forecast_max_gust_ms)} m/s；"
+                    f"{hours}h 最大 Ka 雨衰 {_fmt(s.rain_fade_max_24h_db)} dB"
+                    f"（余量 {_fmt(s.rain_fade_remaining_margin_db)} dB）"
                 ),
                 severity=s.severity,
                 refs=[EntityRef(type="station", id=s.station_id)],

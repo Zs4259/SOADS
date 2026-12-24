@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.module import PlatformContext
 from app.main import create_app
+from app.modules.weather import rain_fade
 from app.modules.weather import service as weather_service
 from app.modules.weather import station_source
 from conftest import make_config
@@ -47,7 +48,19 @@ def _write_module_b_resources(cfg) -> None:
                         "station_id": "st-a",
                         "enabled": True,
                         "band_mode": "KA",
-                        "ka": {"min_elevation_deg": 10.0},
+                        "ka": {
+                            "min_elevation_deg": 10.0,
+                            "frequency_ghz": 20.0,
+                            "polarization": "H",
+                            "clear_sky_margin_db": 8.0,
+                            "min_remaining_margin_db": 0.0,
+                            "max_data_rate_mbps": 100.0,
+                            "rate_profile": [
+                                {"margin_db": 5.0, "rate_mbps": 100.0},
+                                {"margin_db": 2.0, "rate_mbps": 70.0},
+                                {"margin_db": 0.0, "rate_mbps": 40.0},
+                            ],
+                        },
                         "s": None,
                     },
                     {
@@ -55,7 +68,19 @@ def _write_module_b_resources(cfg) -> None:
                         "station_id": "st-a",
                         "enabled": True,
                         "band_mode": "KAS",
-                        "ka": {"min_elevation_deg": 10.0},
+                        "ka": {
+                            "min_elevation_deg": 10.0,
+                            "frequency_ghz": 20.0,
+                            "polarization": "H",
+                            "clear_sky_margin_db": 8.0,
+                            "min_remaining_margin_db": 0.0,
+                            "max_data_rate_mbps": 100.0,
+                            "rate_profile": [
+                                {"margin_db": 5.0, "rate_mbps": 100.0},
+                                {"margin_db": 2.0, "rate_mbps": 70.0},
+                                {"margin_db": 0.0, "rate_mbps": 40.0},
+                            ],
+                        },
                         "s": {"min_elevation_deg": 5.0},
                     },
                     {
@@ -85,9 +110,11 @@ def test_station_source_prefers_module_b_runtime_data(tmp_path):
 
     stations = station_source.list_stations(ctx)
 
-    assert [station.id for station in stations] == ["st-a"]
+    assert [station.id for station in stations] == ["st-a", "st-off"]
     station = stations[0]
     assert (len(station.ka_antenna_ids), len(station.s_antenna_ids), len(station.antenna_ids)) == (2, 1, 2)
+    assert len(station.antennas) == 3
+    assert stations[1].enabled is False
     assert station_source.get_station(ctx, "ST-A").id == "st-a"
     assert station_source.get_station(ctx, "st-nope") is None
 
@@ -102,9 +129,11 @@ def test_weather_overview_uses_module_b_station_data(tmp_path):
     finally:
         weather_service.reset_caches()
 
-    assert [station["station_id"] for station in body["stations"]] == ["st-a"]
+    assert [station["station_id"] for station in body["stations"]] == ["st-a", "st-off"]
     assert body["stations"][0]["name"] == "站A"
     assert body["stations"][0]["antennas"] == {"ka": 2, "s": 1, "total": 2}
+    assert body["stations"][0]["antennas_total"] == 3
+    assert body["stations"][1]["station_enabled"] is False
 
 
 def test_open_meteo_bundle_pins_current_and_forecast_sources():
@@ -150,3 +179,41 @@ def test_open_meteo_bundle_pins_current_and_forecast_sources():
     assert forecast and all(call[2] == ("open_meteo",) for call in forecast)
     assert bundle["current"][0]["source"]["id"] == "open_meteo"
     assert bundle["forecast"][0]["source"]["id"] == "open_meteo"
+
+
+def test_rain_fade_uses_module_b_antenna_config(tmp_path):
+    cfg = make_config(tmp_path)
+    _write_module_b_resources(cfg)
+    ctx = PlatformContext(
+        now_utc=datetime(2026, 12, 21, 1, tzinfo=timezone.utc),
+        demo_mode=False,
+        config=cfg,
+    )
+    station = station_source.list_stations(ctx)[0]
+    result = rain_fade.analyze_station_rain_fade(
+        station,
+        [
+            {
+                "valid_at": "2026-12-21T02:00:00Z",
+                "precip_rate_mm_h": 4.0,
+                "freezing_level_m_asl": 4200.0,
+            }
+        ],
+        elevation_deg=30.0,
+        default_frequency_ghz=30.0,
+        default_polarization="circular",
+        default_clear_sky_margin_db=6.0,
+    )
+    assert result is not None
+    assert result.link.antenna_id == "ant-a-ka"
+    assert result.link.frequency_ghz == 20.0
+    assert result.link.polarization == "horizontal"
+    assert result.link.clear_sky_margin_db == 8.0
+    assert [(value, severity) for value, _label, severity in rain_fade.rain_fade_thresholds(result.link)] == [
+        (3.0, "watch"),
+        (6.0, "warning"),
+        (8.0, "critical"),
+    ]
+    assert rain_fade.fade_severity(result.link, 3.5) == "watch"
+    assert rain_fade.fade_severity(result.link, 6.5) == "warning"
+    assert rain_fade.fade_severity(result.link, 9.0) == "critical"

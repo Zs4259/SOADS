@@ -10,13 +10,32 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.core.catalog import get_catalog
 from app.core.module import PlatformContext
+from app.core.timeutil import parse_utc
 
 logger = logging.getLogger("soads.weather")
+
+
+@dataclass(frozen=True)
+class WeatherAntenna:
+    id: str
+    code: str
+    name: str
+    band_mode: str
+    enabled: bool
+    unavailable_now: bool
+    maintenance_count: int
+    ka_frequency_ghz: float | None = None
+    ka_polarization: str | None = None
+    ka_clear_sky_margin_db: float | None = None
+    ka_min_remaining_margin_db: float | None = None
+    ka_max_data_rate_mbps: float | None = None
+    ka_rate_profile: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -31,6 +50,10 @@ class WeatherStation:
     antenna_ids: tuple[str, ...]
     ka_antenna_ids: tuple[str, ...]
     s_antenna_ids: tuple[str, ...]
+    enabled: bool = True
+    outage_now: bool = False
+    outage_count: int = 0
+    antennas: tuple[WeatherAntenna, ...] = ()
 
 
 def _num(value: Any) -> float | None:
@@ -43,12 +66,89 @@ def _text(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _interval_summary(values: Any, now: datetime) -> tuple[int, bool]:
+    if not isinstance(values, list):
+        return 0, False
+    count = 0
+    active = False
+    for item in values:
+        if not isinstance(item, dict):
+            continue
+        start_raw = _text(item.get("start_utc"))
+        end_raw = _text(item.get("end_utc"))
+        if start_raw is None or end_raw is None:
+            continue
+        try:
+            start = parse_utc(start_raw)
+            end = parse_utc(end_raw)
+        except Exception:  # noqa: BLE001 - 异常区间按无效数据跳过
+            continue
+        if start is None or end is None:
+            continue
+        count += 1
+        if start <= now < end:
+            active = True
+    return count, active
+
+
+def _rate_profile(raw: Any) -> tuple[tuple[float, float], ...]:
+    if not isinstance(raw, list):
+        return ()
+    out: list[tuple[float, float]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        margin = _num(item.get("margin_db"))
+        rate = _num(item.get("rate_mbps"))
+        if margin is not None and rate is not None:
+            out.append((margin, rate))
+    return tuple(sorted(out, key=lambda pair: pair[0], reverse=True))
+
+
+def _antenna_from_b(raw: dict[str, Any], now: datetime) -> WeatherAntenna:
+    antenna_id = _text(raw.get("id")) or ""
+    code = _text(raw.get("code")) or antenna_id
+    ka = raw.get("ka") if isinstance(raw.get("ka"), dict) else None
+    s_cfg = raw.get("s") if isinstance(raw.get("s"), dict) else None
+    band_mode = str(raw.get("band_mode") or "").upper()
+    if not band_mode:
+        band_mode = "KAS" if ka and s_cfg else "KA" if ka else "S" if s_cfg else "OTHER"
+    count, active = _interval_summary(raw.get("unavailable_intervals"), now)
+    return WeatherAntenna(
+        id=antenna_id,
+        code=code,
+        name=_text(raw.get("name")) or code,
+        band_mode=band_mode,
+        enabled=raw.get("enabled") is not False,
+        unavailable_now=active,
+        maintenance_count=count,
+        ka_frequency_ghz=_num(ka.get("frequency_ghz")) if ka else None,
+        ka_polarization=_text(ka.get("polarization")) if ka else None,
+        ka_clear_sky_margin_db=_num(ka.get("clear_sky_margin_db")) if ka else None,
+        ka_min_remaining_margin_db=_num(ka.get("min_remaining_margin_db")) if ka else None,
+        ka_max_data_rate_mbps=_num(ka.get("max_data_rate_mbps")) if ka else None,
+        ka_rate_profile=_rate_profile(ka.get("rate_profile")) if ka else (),
+    )
+
+
 def _stations_from_catalog() -> list[WeatherStation]:
     catalog = get_catalog()
     out: list[WeatherStation] = []
     for station in catalog.stations():
         antennas = catalog.antennas_of(station.id)
         code = station.id[3:] if station.id.upper().startswith("ST-") else station.id
+        records = tuple(
+            WeatherAntenna(
+                id=a.id,
+                code=a.id,
+                name=a.id,
+                band_mode=a.band.upper(),
+                enabled=True,
+                unavailable_now=False,
+                maintenance_count=0,
+            )
+            for a in antennas
+        )
         out.append(
             WeatherStation(
                 id=station.id,
@@ -61,6 +161,7 @@ def _stations_from_catalog() -> list[WeatherStation]:
                 antenna_ids=tuple(a.id for a in antennas),
                 ka_antenna_ids=tuple(a.id for a in antennas if a.band == "ka"),
                 s_antenna_ids=tuple(a.id for a in antennas if a.band == "s"),
+                antennas=records,
             )
         )
     return out
@@ -87,19 +188,22 @@ def _stations_from_module_b(ctx: PlatformContext) -> list[WeatherStation]:
     if not isinstance(raw_stations, list) or not isinstance(raw_antennas, list):
         return []
 
-    antennas_by_station: dict[str, list[dict[str, Any]]] = {}
+    now = ctx.now_utc
+    antennas_by_station: dict[str, list[WeatherAntenna]] = {}
     for antenna in raw_antennas:
-        if not isinstance(antenna, dict) or antenna.get("enabled") is False:
+        if not isinstance(antenna, dict):
             continue
         station_id = _text(antenna.get("station_id"))
-        antenna_id = _text(antenna.get("id"))
-        if station_id is None or antenna_id is None:
+        if station_id is None:
             continue
-        antennas_by_station.setdefault(station_id, []).append(antenna)
+        record = _antenna_from_b(antenna, now)
+        if not record.id:
+            continue
+        antennas_by_station.setdefault(station_id, []).append(record)
 
     out: list[WeatherStation] = []
     for station in raw_stations:
-        if not isinstance(station, dict) or station.get("enabled") is False:
+        if not isinstance(station, dict):
             continue
         station_id = _text(station.get("id"))
         name = _text(station.get("name"))
@@ -109,20 +213,9 @@ def _stations_from_module_b(ctx: PlatformContext) -> list[WeatherStation]:
             continue
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             continue
-        antennas = antennas_by_station.get(station_id, [])
-        antenna_ids: list[str] = []
-        ka_ids: list[str] = []
-        s_ids: list[str] = []
-        for antenna in antennas:
-            antenna_id = _text(antenna.get("id"))
-            if antenna_id is None:
-                continue
-            band_mode = str(antenna.get("band_mode") or "").upper()
-            antenna_ids.append(antenna_id)
-            if isinstance(antenna.get("ka"), dict) or band_mode in {"KA", "KAS"}:
-                ka_ids.append(antenna_id)
-            if isinstance(antenna.get("s"), dict) or band_mode in {"S", "KAS"}:
-                s_ids.append(antenna_id)
+        antennas = tuple(antennas_by_station.get(station_id, []))
+        enabled_antennas = tuple(antenna for antenna in antennas if antenna.enabled)
+        outage_count, outage_now = _interval_summary(station.get("outage_intervals"), now)
         out.append(
             WeatherStation(
                 id=station_id,
@@ -136,9 +229,17 @@ def _stations_from_module_b(ctx: PlatformContext) -> list[WeatherStation]:
                     else station.get("alt_m")
                 ),
                 region=_text(station.get("region")) or None,
-                antenna_ids=tuple(antenna_ids),
-                ka_antenna_ids=tuple(ka_ids),
-                s_antenna_ids=tuple(s_ids),
+                antenna_ids=tuple(a.id for a in enabled_antennas),
+                ka_antenna_ids=tuple(
+                    a.id
+                    for a in enabled_antennas
+                    if a.ka_frequency_ghz is not None or a.band_mode in {"KA", "KAS"}
+                ),
+                s_antenna_ids=tuple(a.id for a in enabled_antennas if a.band_mode in {"S", "KAS"}),
+                enabled=station.get("enabled") is not False,
+                outage_now=outage_now,
+                outage_count=outage_count,
+                antennas=antennas,
             )
         )
     return out

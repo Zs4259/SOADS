@@ -158,11 +158,11 @@ def test_real_mode_overview_series_and_platform_alerts(tmp_path, monkeypatch):
     assert hn["source_name"] == "caiyun" and hn["gust_source_name"] == "open_meteo"
     assert hn["forecast_source_name"] == "open_meteo"
     assert hn["observed_at_utc"] == "2026-12-21T09:50:00Z"
-    assert hn["severity"] == "warning"
+    assert hn["severity"] == "critical"
     assert hn["forecast_max_rain_mm_h"] == 14.0 and hn["forecast_max_gust_ms"] == 19.5
     assert any("气象实况（caiyun）" == s["name"] for s in body["sources"])
     assert any("24h 预报（open_meteo）" == s["name"] for s in body["sources"])
-    assert body["alert_count"] == 4
+    assert body["alert_count"] == 6
 
     series = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_rate"}).json()
     assert len(series["series"][0]["points"]) == 24
@@ -171,15 +171,16 @@ def test_real_mode_overview_series_and_platform_alerts(tmp_path, monkeypatch):
     assert series["annotations"][0]["label"].startswith("峰值 14.0")
 
     fade = client.get("/api/v1/weather/series", params={"station_id": "ST-HN", "metric": "rain_fade"}).json()
-    assert [p["value"] for p in fade["series"][0]["points"]] == [1.5, 3.0, 4.5, 6.0, 7.5, 9.0]
+    assert len(fade["series"][0]["points"]) == 24
+    assert max(p["value"] for p in fade["series"][0]["points"]) == 18.26
     assert "ITU-R P.838/P.618" in fade["subtitle"]
-    assert fade["annotations"][0]["label"] == "峰值 9.0 dB"
+    assert fade["annotations"][0]["label"] == "峰值 18.3 dB"
 
     # 平台概览：摘要与告警来自同一份快照
     overview = client.get("/api/v1/platform/overview").json()
     mod = overview["modules"][0]
     assert mod["module_id"] == "weather" and mod["summary"]["status"] == "ok"
-    assert "海南站降雨达到警告阈值" in mod["summary"]["headline"]
+    assert "海南站 Ka 雨衰达到" in mod["summary"]["headline"]
     alert_ids = [a["id"] for a in overview["alerts"]]
     assert "weather:rain-rate:ST-HN" in alert_ids and "weather:wind-gust:ST-HN" in alert_ids
     assert (tmp_path / "var" / "weather" / "last_snapshot.json").is_file()

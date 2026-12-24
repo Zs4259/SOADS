@@ -504,6 +504,40 @@ export interface components {
              */
             total: number;
         };
+        /** AntennaStatus */
+        AntennaStatus: {
+            /** Antenna Id */
+            antenna_id: string;
+            /** Band Mode */
+            band_mode?: string | null;
+            /** Clear Sky Margin Db */
+            clear_sky_margin_db?: number | null;
+            /** Code */
+            code?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Ka Frequency Ghz */
+            ka_frequency_ghz?: number | null;
+            /** Ka Polarization */
+            ka_polarization?: string | null;
+            /**
+             * Maintenance Count
+             * @default 0
+             */
+            maintenance_count: number;
+            /** Min Remaining Margin Db */
+            min_remaining_margin_db?: number | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Unavailable Now
+             * @default false
+             */
+            unavailable_now: boolean;
+        };
         /** AppInfo */
         AppInfo: {
             /** Name */
@@ -1410,7 +1444,14 @@ export interface components {
         StationWeather: {
             /** Alt M */
             alt_m?: number | null;
+            /** Antenna Status */
+            antenna_status?: components["schemas"]["AntennaStatus"][];
             antennas?: components["schemas"]["AntennaCount"];
+            /**
+             * Antennas Total
+             * @default 0
+             */
+            antennas_total: number;
             /** Forecast Max Gust At Utc */
             forecast_max_gust_at_utc?: string | null;
             /** Forecast Max Gust Ms */
@@ -1441,6 +1482,28 @@ export interface components {
             precip_rate_mm_h?: number | null;
             /** Precip Type */
             precip_type?: string | null;
+            /** Rain Fade Antenna Id */
+            rain_fade_antenna_id?: string | null;
+            /** Rain Fade Elevation Deg */
+            rain_fade_elevation_deg?: number | null;
+            /** Rain Fade Frequency Ghz */
+            rain_fade_frequency_ghz?: number | null;
+            /** Rain Fade Max 24H Db */
+            rain_fade_max_24h_db?: number | null;
+            /** Rain Fade Max At Utc */
+            rain_fade_max_at_utc?: string | null;
+            /** Rain Fade Max Rate Mbps */
+            rain_fade_max_rate_mbps?: number | null;
+            /** Rain Fade Rate Mbps */
+            rain_fade_rate_mbps?: number | null;
+            /** Rain Fade Remaining Margin Db */
+            rain_fade_remaining_margin_db?: number | null;
+            /**
+             * Rain Fade Severity
+             * @default info
+             * @enum {string}
+             */
+            rain_fade_severity: "info" | "watch" | "warning" | "critical";
             /**
              * Rain Severity
              * @default info
@@ -1457,8 +1520,23 @@ export interface components {
             severity: "info" | "watch" | "warning" | "critical";
             /** Source Name */
             source_name?: string | null;
+            /**
+             * Station Enabled
+             * @default true
+             */
+            station_enabled: boolean;
             /** Station Id */
             station_id: string;
+            /**
+             * Station Outage Count
+             * @default 0
+             */
+            station_outage_count: number;
+            /**
+             * Station Outage Now
+             * @default false
+             */
+            station_outage_now: boolean;
             /**
              * Status Label
              * @default 正常

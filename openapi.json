@@ -233,6 +233,113 @@
         "title": "AntennaCount",
         "type": "object"
       },
+      "AntennaStatus": {
+        "properties": {
+          "antenna_id": {
+            "minLength": 1,
+            "title": "Antenna Id",
+            "type": "string"
+          },
+          "band_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band Mode"
+          },
+          "clear_sky_margin_db": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clear Sky Margin Db"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "ka_frequency_ghz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ka Frequency Ghz"
+          },
+          "ka_polarization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ka Polarization"
+          },
+          "maintenance_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Maintenance Count",
+            "type": "integer"
+          },
+          "min_remaining_margin_db": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Remaining Margin Db"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "unavailable_now": {
+            "default": false,
+            "title": "Unavailable Now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "antenna_id"
+        ],
+        "title": "AntennaStatus",
+        "type": "object"
+      },
       "AppInfo": {
         "properties": {
           "name": {
@@ -2718,8 +2825,21 @@
             ],
             "title": "Alt M"
           },
+          "antenna_status": {
+            "items": {
+              "$ref": "#/components/schemas/AntennaStatus"
+            },
+            "title": "Antenna Status",
+            "type": "array"
+          },
           "antennas": {
             "$ref": "#/components/schemas/AntennaCount"
+          },
+          "antennas_total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Antennas Total",
+            "type": "integer"
           },
           "forecast_max_gust_at_utc": {
             "anyOf": [
@@ -2848,6 +2968,105 @@
             ],
             "title": "Precip Type"
           },
+          "rain_fade_antenna_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Antenna Id"
+          },
+          "rain_fade_elevation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Elevation Deg"
+          },
+          "rain_fade_frequency_ghz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Frequency Ghz"
+          },
+          "rain_fade_max_24h_db": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Max 24H Db"
+          },
+          "rain_fade_max_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Max At Utc"
+          },
+          "rain_fade_max_rate_mbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Max Rate Mbps"
+          },
+          "rain_fade_rate_mbps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Rate Mbps"
+          },
+          "rain_fade_remaining_margin_db": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rain Fade Remaining Margin Db"
+          },
+          "rain_fade_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Rain Fade Severity",
+            "type": "string"
+          },
           "rain_severity": {
             "default": "info",
             "enum": [
@@ -2892,10 +3111,26 @@
             ],
             "title": "Source Name"
           },
+          "station_enabled": {
+            "default": true,
+            "title": "Station Enabled",
+            "type": "boolean"
+          },
           "station_id": {
             "minLength": 1,
             "title": "Station Id",
             "type": "string"
+          },
+          "station_outage_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Station Outage Count",
+            "type": "integer"
+          },
+          "station_outage_now": {
+            "default": false,
+            "title": "Station Outage Now",
+            "type": "boolean"
           },
           "status_label": {
             "default": "正常",
