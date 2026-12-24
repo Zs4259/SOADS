@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Segmented, Select } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, InputNumber, Segmented, Select } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { ReloadOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -53,6 +53,9 @@ export default function WeatherOverview() {
   const refreshWeather = useRefreshWeather();
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [metric, setMetric] = useState<WeatherMetric>("rain_rate");
+  const [fadeAntennaId, setFadeAntennaId] = useState<string | undefined>(undefined);
+  const [fadeElevation, setFadeElevation] = useState<number>(30);
+  const fadeStationRef = useRef<string | null>(null);
 
   const handleRefresh = () => {
     setRefreshError(null);
@@ -70,9 +73,52 @@ export default function WeatherOverview() {
   const selected =
     stations.find((s) => s.station_id === ctx.stationId) ?? stations[0] ?? undefined;
   const selectedId = selected?.station_id;
+  const fadeAntennas = useMemo(
+    () =>
+      (selected?.antenna_status ?? []).filter((antenna) => {
+        const mode = (antenna.band_mode ?? "").toUpperCase();
+        return mode === "KA" || mode === "KAS";
+      }),
+    [selected],
+  );
+  useEffect(() => {
+    if (!selected) return;
+    const isNewStation = fadeStationRef.current !== selected.station_id;
+    const currentExists =
+      Boolean(fadeAntennaId) && fadeAntennas.some((a) => a.antenna_id === fadeAntennaId);
+    if (!isNewStation && currentExists) return;
+    if (isNewStation) {
+      fadeStationRef.current = selected.station_id;
+      setFadeElevation(selected.rain_fade_elevation_deg ?? 30);
+    }
+    const preferred = selected.rain_fade_antenna_id ?? undefined;
+    const preferredAvailable =
+      preferred && fadeAntennas.some((a) => a.antenna_id === preferred) ? preferred : undefined;
+    const firstEnabled = fadeAntennas.find((a) => a.enabled !== false);
+    setFadeAntennaId(
+      preferredAvailable ?? firstEnabled?.antenna_id ?? fadeAntennas[0]?.antenna_id,
+    );
+  }, [selected, fadeAntennas, fadeAntennaId]);
+  const fadeAntennaOptions = useMemo(
+    () =>
+      fadeAntennas.map((a) => ({
+        value: a.antenna_id,
+        label: `${a.name ?? a.antenna_id}${a.enabled === false ? "（停用）" : ""} · ${
+          a.band_mode ?? "—"
+        } · ${a.ka_frequency_ghz ?? "—"} GHz · ${a.ka_polarization ?? "—"}`,
+      })),
+    [fadeAntennas],
+  );
+  const selectedFadeAntennaId =
+    fadeAntennaId && fadeAntennas.some((a) => a.antenna_id === fadeAntennaId)
+      ? fadeAntennaId
+      : undefined;
   const rainSeriesQuery = useWeatherSeries(selectedId, "rain_rate");
   const gustSeriesQuery = useWeatherSeries(selectedId, "wind_gust");
-  const fadeSeriesQuery = useWeatherSeries(selectedId, "rain_fade", metric === "rain_fade");
+  const fadeSeriesQuery = useWeatherSeries(selectedId, "rain_fade", metric === "rain_fade", {
+    antennaId: selectedFadeAntennaId,
+    elevationDeg: fadeElevation,
+  });
   const seriesQuery =
     metric === "rain_rate" ? rainSeriesQuery : metric === "wind_gust" ? gustSeriesQuery : fadeSeriesQuery;
   const trendWindow = useMemo(
@@ -170,7 +216,7 @@ export default function WeatherOverview() {
           {s.station_enabled ? "站启用" : "站停用"}
           {s.station_outage_now ? " · 维护中" : ""}
           {" · "}
-          {s.antennas?.total ?? 0}/{s.antennas_total ?? s.antennas?.total ?? 0} 天线启用
+          {s.antennas_enabled ?? 0}/{s.antennas_total ?? s.antennas?.total ?? 0} 天线启用
           {(s.antenna_status ?? []).some((a) => a.unavailable_now) ? " · 有天线维护" : ""}
         </span>
       ),
@@ -243,12 +289,6 @@ export default function WeatherOverview() {
         asOfUtc={overviewQuery.data?.as_of_utc}
         actions={
           <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <Segmented
-              options={TREND_WINDOWS.map((hours) => ({ label: `${hours}h`, value: hours }))}
-              value={trendWindow.hours}
-              onChange={(value) => applyTrendWindow(Number(value))}
-              aria-label="趋势时间窗"
-            />
             <Button
               icon={<ReloadOutlined />}
               loading={refreshWeather.isPending}
@@ -389,8 +429,9 @@ export default function WeatherOverview() {
                       {selected.station_outage_count ? ` · 维护记录 ${selected.station_outage_count}` : ""}
                     </span>
                     <span>
-                      天线：{selected.antennas?.total ?? 0}/
-                      {selected.antennas_total ?? selected.antennas?.total ?? 0} 启用
+                      天线：{selected.antennas_enabled ?? 0}/
+                      {selected.antennas_total ?? selected.antennas?.total ?? 0} 启用（Ka{" "}
+                      {selected.antennas?.ka ?? 0} / S {selected.antennas?.s ?? 0}，含停用）
                     </span>
                     {selected.rain_fade_max_24h_db !== null &&
                     selected.rain_fade_max_24h_db !== undefined ? (
@@ -426,6 +467,12 @@ export default function WeatherOverview() {
                     ) : null}
                   </span>
                   <Segmented
+                    options={TREND_WINDOWS.map((hours) => ({ label: `${hours}h`, value: hours }))}
+                    value={trendWindow.hours}
+                    onChange={(value) => applyTrendWindow(Number(value))}
+                    aria-label="趋势时间窗"
+                  />
+                  <Segmented
                     options={METRIC_OPTIONS}
                     value={metric}
                     onChange={(v) => setMetric(v as WeatherMetric)}
@@ -433,6 +480,47 @@ export default function WeatherOverview() {
                 </div>
               }
             >
+              {metric === "rain_fade" ? (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    marginBottom: 12,
+                  }}
+                >
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>雨衰重算</span>
+                  <Select
+                    size="small"
+                    style={{ minWidth: 280 }}
+                    value={selectedFadeAntennaId}
+                    options={fadeAntennaOptions}
+                    placeholder="选择 Ka/KAS 天线"
+                    onChange={(value) => setFadeAntennaId(value)}
+                    aria-label="雨衰天线"
+                  />
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>仰角</span>
+                  <InputNumber
+                    size="small"
+                    min={5}
+                    max={90}
+                    step={1}
+                    value={fadeElevation}
+                    onChange={(value) => {
+                      if (typeof value === "number" && Number.isFinite(value)) {
+                        setFadeElevation(Math.min(90, Math.max(5, value)));
+                      }
+                    }}
+                    style={{ width: 88 }}
+                    aria-label="雨衰仰角"
+                  />
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>°</span>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    仅可选 KA/KAS 天线；极化、频率与余量取自调度中心
+                  </span>
+                </div>
+              ) : null}
               <QueryState
                 query={seriesQuery}
                 isEmpty={(d) =>
@@ -445,9 +533,9 @@ export default function WeatherOverview() {
                 {(spec) => <TimeSeriesChart spec={windowedSeries ?? spec} />}
               </QueryState>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 8 }}>
-                降雨率/阵风/Ka 雨衰均为未来 24~72 小时逐小时趋势（Open-Meteo 预报；页头可切换
-                24/48/72h 时间窗）。Ka 雨衰采用 ITU-R P.838/P.618 简化模型，频率、极化、晴空余量与速率档取自调度中心天线配置；
-                仰角取配置假设值。
+                降雨率/阵风/Ka 雨衰均为未来 24~72 小时逐小时趋势（Open-Meteo 预报；趋势区可切换
+                24/48/72h 时间窗）。Ka 雨衰采用 ITU-R P.838/P.618 简化模型，按所选 KA/KAS
+                天线的频率、极化、晴空余量与速率档重算，仰角可输入；24h 峰值表与告警仍按默认最坏天线和配置仰角。
               </div>
             </SectionCard>
           </>

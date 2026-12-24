@@ -18,7 +18,7 @@
 |---|---|---|---|
 | GET | `/api/v1/weather/overview` | `WeatherOverview` | 站点实况 + 24h 预报峰值（`stations`）、KPI（≤6）、`map: MapSpec`、告警计数、来源与数据状态 |
 | POST | `/api/v1/weather/refresh` | `WeatherOverview` | 手动补数据：忽略快照缓存 TTL，立即重新抓取 Open-Meteo 实况与 72h 预报，成功后覆盖缓存与落盘快照（演示模式返回示例数据，不访问网络）；失败保留上次结果并返回 ProblemDetails |
-| GET | `/api/v1/weather/series?station_id=&metric=rain_rate\|wind_gust\|rain_fade` | `ChartSpec` | 单 Y 轴趋势：降雨率 mm/h、阵风 m/s、Ka 雨衰 dB 均返回未来最多 72h 逐小时序列，页面按 URL 时间窗裁剪为 24/48/72h |
+| GET | `/api/v1/weather/series?station_id=&metric=rain_rate\|wind_gust\|rain_fade&antenna_id=&elevation_deg=` | `ChartSpec` | 单 Y 轴趋势：降雨率 mm/h、阵风 m/s、Ka 雨衰 dB 均返回未来最多 72h 逐小时序列，页面按 URL 时间窗裁剪为 24/48/72h；`rain_fade` 可选 `antenna_id`（仅 KA/KAS 天线）与 `elevation_deg`（5~90°）实时重算，缺省取启用 Ka 天线最坏情况与配置仰角 |
 | GET | `/api/v1/weather/radar/frames` | `RadarFrames` | RainViewer 雷达帧列表（`frame_id`、`time_utc`、经后端代理的瓦片 URL 模板）；演示模式 `available=false` |
 | GET | `/api/v1/weather/radar/tiles/{frame_id}/{z}/{x}/{y}` | image/png | 雷达瓦片代理（RainViewer，内存 LRU 缓存） |
 | GET | `/api/v1/weather/radar/basemap/{z}/{x}/{y}` | image/jpeg | 底图瓦片代理（Esri Dark Gray Canvas） |
@@ -33,10 +33,10 @@
 | 用途 | 上游 | 说明 |
 |---|---|---|
 | 实况 | Open-Meteo（免密钥） | 固定 `current_sources=open_meteo`，降雨率/阵风/0°C 层均来自 Open-Meteo 实况；envsvc 缓存 600s |
-| 24~72h 预报 | Open-Meteo（逐小时，含阵风/0°C 层） | 固定 `forecast_sources=open_meteo`；实况经内嵌 envsvc，72h 预报由本模块自己的 Open-Meteo 取数链路获取（`forecast_horizon_hours=72`，快照缓存 300s）。概览/告警峰值仍取前 24h（`forecast_hours=24`），趋势可从页头切换 24/48/72h 并将 `start_utc`/`end_utc` 写回 URL |
-| Ka 雨衰 24~72h | 本模块 ITU-R P.838/P.618 简化模型（`rain_fade.py`，承接前期原型逻辑） | 基于 Open-Meteo 逐小时降水与 0°C 层，按模块 B 启用 Ka 天线的频率/极化/晴空余量/最低剩余余量/速率档计算逐小时雨衰、剩余余量与可用速率；仰角用配置假设 `rain_fade_elevation_deg`（默认 30°）；B 无可用配置时回退 `weather.yaml` 默认 30 GHz 圆极化、链路余量 6 dB |
+| 24~72h 预报 | Open-Meteo（逐小时，含阵风/0°C 层） | 固定 `forecast_sources=open_meteo`；实况经内嵌 envsvc，72h 预报由本模块自己的 Open-Meteo 取数链路获取（`forecast_horizon_hours=72`，快照缓存 300s）。概览/告警峰值仍取前 24h（`forecast_hours=24`），趋势区可切换 24/48/72h 并将 `start_utc`/`end_utc` 写回 URL |
+| Ka 雨衰 24~72h | 本模块 ITU-R P.838/P.618 简化模型（`rain_fade.py`，承接前期原型逻辑） | 基于 Open-Meteo 逐小时降水与 0°C 层，按模块 B 天线（只读）的频率/极化/晴空余量/最低剩余余量/速率档计算逐小时雨衰、剩余余量与可用速率；趋势区可选站点下任一 KA/KAS 天线并输入仰角实时重算，缺省取启用 Ka 天线最坏情况与配置仰角 30°；B 无可用配置时回退 `weather.yaml` 默认 30 GHz 圆极化、链路余量 6 dB |
 | 雷达/底图 | RainViewer `https://api.rainviewer.com/public/weather-maps.json` + `https://tilecache.rainviewer.com{path}/256/{z}/{x}/{y}/4/1_1.png`、Esri Dark Gray 底图 | 后端代理：帧列表缓存 300s、瓦片 LRU 缓存、主机白名单 + `path` 正则 `^/v2/radar/[0-9a-f]+$`；前端不直连外网 |
-| 站点/天线 | 模块 B 的 `<data_dir>/schedule/resources.json`（只读） | 站点 ID/名称/经纬度/海拔/启用状态/维护区间，以及天线的启用/维护状态、频段、Ka 频率/极化/晴空余量/最低剩余余量/速率档取自 B 配置；B 文件缺失时回退 `config/catalog`，不硬编码站点列表 |
+| 站点/天线 | 模块 B 的 `<data_dir>/schedule/resources.json`（只读） | 站点 ID/名称/经纬度/海拔/启用状态/维护区间，以及天线的启用/维护状态、频段、Ka 频率/极化/晴空余量/最低剩余余量/速率档取自 B 配置；表格“天线”列按 B 天线清单统计 KA/KAS/S 能力（含停用天线，口径与 B 站点列表一致），“站址/天线状态”列另显示启用/总数；B 文件缺失时回退 `config/catalog`，不硬编码站点列表 |
 
 缓存与降级：模块结果缓存 `cache_ttl_s=300` 并落盘 `<data_dir>/weather/last_snapshot.json`；前端 60s 刷新命中后端缓存，实际对上游约 5 分钟 1 轮（4 站并发）。上游超时/部分站点失败时，快照会标注 `degraded` 并在 `notes` 中列出失败站点（例如某轮 Open-Meteo 实况请求超时），此时页面 KPI/表为空值但 72h 预报仍可用；`degraded` 快照自动缩短为 30s 重试（`degraded_retry_s`），也可点击页面“补数据”按钮立即重抓。刷新失败且存在缓存/已落盘结果时返回上次结果并标记 `stale=true`，否则 502/504 ProblemDetails。本机系统代理会把 `127.0.0.1` 也转发，模块内直连客户端的 `httpx.Client(trust_env=False)` 避开该问题（外部适配器由 envsvc `JsonHttpClient` 直连）。
 
@@ -45,7 +45,7 @@
 - **无自研预报算法**：降雨率、阵风、雨衰均由进程内上游适配器与 ITU-R 模型计算；本模块只做取数、缓存、阈值分级、告警/摘要/图表映射。
 - 站点风险级别 = 实况/24h 预报降雨、阵风与 Ka 雨衰分级中较严重者：`rain_severity(降雨率 mm/h)`、`gust_severity(阵风 m/s)` 与按 B 天线速率档映射的雨衰级别取最大（阈值见下表）；站点与天线来自模块 B（`station_id` 形如 `st-hn`，兼容旧 `/m/weather?station_id=ST-HN` 形式的等码别名查询）。
 - 预报峰值取快照内前 24h 逐小时预报点中的最大值及其 UTC 时刻；趋势图展示未来 24~72h，前端按 URL 的 `start_utc`/`end_utc` 时间窗（24/48/72h）裁剪并重算峰值标注。
-- 24h 最大 Ka 雨衰 / 余量 / 可用速率取“启用且具备 Ka 能力的天线中最坏情况”，频率/极化/速率档来自 B；雨衰分级：最高速率可达为 `info`，降一档为 `watch`，降两档及以上为 `warning`，低于最低剩余余量（不可用）为 `critical`。0°C 层 / 雨顶高度来自 Open-Meteo。
+- 24h 最大 Ka 雨衰 / 余量 / 可用速率取“启用且具备 Ka 能力的天线中最坏情况”，频率/极化/速率档来自 B；雨衰分级：最高速率可达为 `info`，降一档为 `watch`，降两档及以上为 `warning`，低于最低剩余余量（不可用）为 `critical`。0°C 层 / 雨顶高度来自 Open-Meteo。趋势区选择天线/仰角后由同一模型按该天线极化/频率重新计算，仅影响趋势；概览 24h 峰值、表和告警仍用默认最坏情况与配置仰角。
 - 雷达仅作态势可视化参考（RainViewer 10 分钟一帧、约 2h 历史），**不是 mm/h 真值**；数据署名 “Weather data by RainViewer”，底图 © Esri。
 - 前端不直连外网：底图与雷达瓦片全部经 `/api/v1/weather/radar/*` 代理。
 
@@ -81,11 +81,11 @@
 - `fixtures/demo_fixtures.py`：4 站确定性示例值（KSH 平静、HS 平静、JMS 关注、HN 降雨严重/阵风警告），时间对齐演示基准 `2026-12-21T01:00:00Z` 逐小时生成；页面、摘要、产物均标注“示例数据”。
 - 演示模式不加载在线雷达/底图：`/radar/frames` 返回 `available=false, note="演示模式不加载在线雷达"`，瓦片接口返回 404，前端地图以离线示意底图展示站点。
 - 产物：每次聚合/概览刷新覆盖写 `backend/var/artifacts/weather/station_risk.json`（`GET /api/v1/platform/artifacts/weather/station_risk`）：items 含各站实况与 24h 预报峰值，以及 `forecast_max_rain_fade_db` / `forecast_max_rain_fade_at_utc`（由快照逐小时预报离线按 ITU-R P.838/P.618 计算，不访问网络；data 顶层带 `rain_fade_frequency_ghz`、`forecast_window_hours`；有效载荷控制 ≤1600 字符供 AI 上下文读取），`summary.json` 由底座写入。
-- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（含 24h 最大雨衰、Ka 余量与站址/天线状态，点击行选站）、站址与天线状态面板（坐标/海拔/启用/维护/各天线 Ka 频率、极化、晴空余量）、趋势（降雨率 / 阵风 / Ka 雨衰切换，页头 24h/48h/72h 时间窗）、页头“补数据”按钮（手动触发 `POST /api/v1/weather/refresh`）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
+- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（含 24h 最大雨衰、Ka 余量与站址/天线状态，点击行选站）、站址与天线状态面板（坐标/海拔/启用/维护/各天线 Ka 频率、极化、晴空余量）、趋势（降雨率 / 阵风 / Ka 雨衰切换；趋势区 24h/48h/72h 时间窗；选择 Ka 雨衰时可选仅 KA/KAS 天线并输入仰角实时重算）、页头“补数据”按钮（手动触发 `POST /api/v1/weather/refresh`）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
 
 ## 已知限制
 
-1. **概览/告警仍按 24h**：概览 KPI、峰值表和告警保持 24h 窗口；趋势（降雨、阵风、Ka 雨衰）均支持未来 24/48/72h（本模块自建 Open-Meteo 取数链路，绕开内置适配器 2 天限制）。雨衰仰角为配置假设值（默认 30°），非实时卫星指向；B 天线频率需为模型支持的 20/30 GHz，否则该天线不参与雨衰计算。
+1. **概览/告警仍按 24h**：概览 KPI、峰值表和告警保持 24h 窗口；趋势（降雨、阵风、Ka 雨衰）均支持未来 24/48/72h（本模块自建 Open-Meteo 取数链路，绕开内置适配器 2 天限制）。趋势区雨衰仰角可输入（5~90°，默认取配置 30°），仍为工程假设、非实时卫星指向；概览峰值/告警固定使用默认仰角。B 天线频率需为模型支持的 20/30 GHz，否则该天线不参与雨衰计算。
 2. 阵风预报只来自 Open-Meteo（网关默认和风预报无阵风）；实况阵风由网关自动用 Open-Meteo 补齐。数值为模式/反演值，不是站点实测。
 3. 雨衰模型为简化 ITU-R P.838/P.618（瞬时雨强代替 R0.01，仅 20/30 GHz），工程量级估算；站址海拔 ≥ 0°C 层时雨衰按 0 处理；不改变调度模块自己的雨衰计算。
 4. 雷达为 RainViewer 免费档：past 约 13 帧（10 分钟一帧、2h），无 nowcast；单片上游耗时 0.7–3.8s，首次加载较慢；需遵守其署名与合理缓存要求。

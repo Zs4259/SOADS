@@ -2835,6 +2835,12 @@
           "antennas": {
             "$ref": "#/components/schemas/AntennaCount"
           },
+          "antennas_enabled": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Antennas Enabled",
+            "type": "integer"
+          },
           "antennas_total": {
             "default": 0,
             "minimum": 0.0,
@@ -4333,6 +4339,44 @@
               ],
               "title": "Metric",
               "type": "string"
+            }
+          },
+          {
+            "description": "Ka 雨衰选用的天线（仅 KA/KAS；缺省取启用 Ka 天线中最坏情况）",
+            "in": "query",
+            "name": "antenna_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ka 雨衰选用的天线（仅 KA/KAS；缺省取启用 Ka 天线中最坏情况）",
+              "title": "Antenna Id"
+            }
+          },
+          {
+            "description": "Ka 雨衰仰角（度，5~90；缺省读取配置假设值）",
+            "in": "query",
+            "name": "elevation_deg",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": 5,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ka 雨衰仰角（度，5~90；缺省读取配置假设值）",
+              "title": "Elevation Deg"
             }
           }
         ],

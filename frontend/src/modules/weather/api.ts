@@ -26,20 +26,42 @@ export function useWeatherOverview(refreshMs = 60_000) {
   });
 }
 
+export interface WeatherSeriesOptions {
+  antennaId?: string;
+  elevationDeg?: number;
+}
+
 /** 站点趋势（ChartSpec 单 Y 轴）：降雨率 mm/h、阵风 m/s 或 Ka 雨衰 dB。 */
 export function useWeatherSeries(
   stationId: string | undefined,
   metric: WeatherMetric,
   enabled = true,
+  options?: WeatherSeriesOptions,
 ) {
+  const antennaId = options?.antennaId;
+  const elevationDeg = options?.elevationDeg;
   return useQuery({
-    queryKey: ["weather", "series", stationId ?? "", metric],
+    queryKey: [
+      "weather",
+      "series",
+      stationId ?? "",
+      metric,
+      antennaId ?? "",
+      elevationDeg ?? "",
+    ],
     enabled: Boolean(stationId) && enabled,
     queryFn: async () => {
       try {
         return await unwrap(
           api.GET("/api/v1/weather/series", {
-            params: { query: { station_id: stationId, metric } },
+            params: {
+              query: {
+                station_id: stationId,
+                metric,
+                antenna_id: metric === "rain_fade" ? antennaId : undefined,
+                elevation_deg: metric === "rain_fade" ? elevationDeg : undefined,
+              },
+            },
           }),
         );
       } catch (error) {

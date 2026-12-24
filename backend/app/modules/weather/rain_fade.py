@@ -3,7 +3,8 @@
 - 天线频率/极化/晴空余量/最低剩余余量/速率档均来自模块 B 的运行时天线配置（只读）；
   模块 B 不可用时回退到 weather.yaml 的默认 30 GHz 圆极化/链路余量。
 - 雨强、0°C 层（雨顶）来自 Open-Meteo 逐小时预报（最长 72h）。
-- 仰角沿用配置 ``rain_fade_elevation_deg``（默认 30°，工程假设，非实时指向）。
+- 仰角可由调用方指定（默认取配置 ``rain_fade_elevation_deg``，工程假设，非实时指向）。
+- 可指定站点下的一根 Ka / Ka+S 天线重新计算，极化按该天线的配置参与 ITU-R 模型。
 """
 from __future__ import annotations
 
@@ -15,12 +16,16 @@ from typing import Any
 from app.core.timeutil import parse_utc
 from app.vendor.envsvc.services.rain_attenuation import BAND_COEFFICIENTS, DEFAULT_RAIN_HEIGHT_M
 
-from .station_source import WeatherStation
+from .station_source import WeatherAntenna, WeatherStation
 
 
 @dataclass(frozen=True)
 class KaLink:
     antenna_id: str
+    antenna_code: str
+    antenna_name: str
+    band_mode: str
+    antenna_enabled: bool
     frequency_ghz: float
     polarization: str
     clear_sky_margin_db: float
@@ -53,6 +58,11 @@ def normalize_polarization(value: str | None) -> str:
     if key in {"v", "vertical", "ver"}:
         return "vertical"
     return "circular"
+
+
+def is_ka_antenna(antenna: WeatherAntenna) -> bool:
+    """是否允许用于 Ka 雨衰：仅 Ka / Ka+S 频段天线。"""
+    return antenna.band_mode.upper() in {"KA", "KAS"}
 
 
 def _coefficients(frequency_ghz: float, polarization: str) -> tuple[float, float] | None:
@@ -195,8 +205,13 @@ def analyze_station_rain_fade(
     default_polarization: str,
     default_clear_sky_margin_db: float,
     default_min_remaining_margin_db: float = 0.0,
+    antenna_id: str | None = None,
 ) -> StationRainFade | None:
-    """在启用且具备 Ka 能力的天线中取最坏情况，计算逐小时雨衰/余量/可用速率。"""
+    """计算逐小时雨衰/余量/可用速率。
+
+    未指定 ``antenna_id`` 时在启用 Ka/KAS 天线中取最坏情况；指定时按该天线
+    （仅 KA/KAS）重算，并采用其极化/频率/余量/速率档。
+    """
     parsed: list[tuple[datetime, float | None, float | None]] = []
     for point in forecast_points:
         if not isinstance(point, dict):
@@ -217,17 +232,24 @@ def analyze_station_rain_fade(
     if not parsed:
         return None
 
+    if antenna_id is None:
+        candidates = [antenna for antenna in station.antennas if antenna.enabled]
+    else:
+        candidates = [antenna for antenna in station.antennas if antenna.id == antenna_id]
+
     best: StationRainFade | None = None
     best_peak = -1.0
-    for antenna in station.antennas:
-        if not antenna.enabled:
-            continue
-        if antenna.ka_frequency_ghz is None and antenna.band_mode not in {"KA", "KAS"}:
+    for antenna in candidates:
+        if not is_ka_antenna(antenna):
             continue
         frequency = antenna.ka_frequency_ghz or default_frequency_ghz
         polarization = normalize_polarization(antenna.ka_polarization or default_polarization)
         link = KaLink(
             antenna_id=antenna.id,
+            antenna_code=antenna.code,
+            antenna_name=antenna.name,
+            band_mode=antenna.band_mode.upper(),
+            antenna_enabled=antenna.enabled,
             frequency_ghz=float(frequency),
             polarization=polarization,
             clear_sky_margin_db=(

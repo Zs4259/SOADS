@@ -35,9 +35,25 @@ def refresh(ctx: PlatformContext = Depends(get_context)) -> WeatherOverview:
 def series(
     station_id: str | None = Query(default=None, description="站点 ID（缺省取主数据第一个站点）"),
     metric: Metric = Query(default="rain_rate", description="rain_rate | wind_gust | rain_fade"),
+    antenna_id: str | None = Query(
+        default=None,
+        description="Ka 雨衰选用的天线（仅 KA/KAS；缺省取启用 Ka 天线中最坏情况）",
+    ),
+    elevation_deg: float | None = Query(
+        default=None,
+        ge=5,
+        le=90,
+        description="Ka 雨衰仰角（度，5~90；缺省读取配置假设值）",
+    ),
     ctx: PlatformContext = Depends(get_context),
 ) -> ChartSpec:
-    return build_series(ctx, station_id, metric)
+    return build_series(
+        ctx,
+        station_id,
+        metric,
+        antenna_id=antenna_id,
+        elevation_deg=elevation_deg,
+    )
 
 
 @router.get("/radar/frames", response_model=RadarFrames, summary="雷达帧列表（RainViewer，经后端代理）")

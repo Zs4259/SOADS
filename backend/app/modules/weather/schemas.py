@@ -51,6 +51,7 @@ class StationWeather(BaseModel):
     region: str | None = None
     antennas: AntennaCount = Field(default_factory=AntennaCount)
     antennas_total: int = Field(default=0, ge=0)
+    antennas_enabled: int = Field(default=0, ge=0)
     station_enabled: bool = True
     station_outage_now: bool = False
     station_outage_count: int = Field(default=0, ge=0)

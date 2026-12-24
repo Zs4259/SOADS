@@ -1448,6 +1448,11 @@ export interface components {
             antenna_status?: components["schemas"]["AntennaStatus"][];
             antennas?: components["schemas"]["AntennaCount"];
             /**
+             * Antennas Enabled
+             * @default 0
+             */
+            antennas_enabled: number;
+            /**
              * Antennas Total
              * @default 0
              */
@@ -2240,6 +2245,10 @@ export interface operations {
                 station_id?: string | null;
                 /** @description rain_rate | wind_gust | rain_fade */
                 metric?: "rain_rate" | "wind_gust" | "rain_fade";
+                /** @description Ka 雨衰选用的天线（仅 KA/KAS；缺省取启用 Ka 天线中最坏情况） */
+                antenna_id?: string | null;
+                /** @description Ka 雨衰仰角（度，5~90；缺省读取配置假设值） */
+                elevation_deg?: number | null;
             };
             header?: never;
             path?: never;

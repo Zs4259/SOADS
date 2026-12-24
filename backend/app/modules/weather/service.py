@@ -205,15 +205,11 @@ def _resolve_station(ctx: PlatformContext, station_id: str | None) -> station_so
 
 
 def _antenna_counts(station: station_source.WeatherStation) -> schemas.AntennaCount:
-    enabled = [antenna for antenna in station.antennas if antenna.enabled]
+    antennas = station.antennas
     return schemas.AntennaCount(
-        ka=sum(
-            1
-            for antenna in enabled
-            if antenna.ka_frequency_ghz is not None or antenna.band_mode in {"KA", "KAS"}
-        ),
-        s=sum(1 for antenna in enabled if antenna.band_mode in {"S", "KAS"}),
-        total=len(enabled),
+        ka=sum(1 for antenna in antennas if antenna.band_mode.upper() in {"KA", "KAS"}),
+        s=sum(1 for antenna in antennas if antenna.band_mode.upper() in {"S", "KAS"}),
+        total=len(antennas),
     )
 
 
@@ -226,6 +222,14 @@ def _fade_settings() -> dict[str, Any]:
         "default_polarization": str(up.get("rain_fade_default_polarization", "circular")),
         "default_clear_sky_margin_db": float(th.get("rain_margin_db", 6.0)),
     }
+
+
+def _polarization_label(polarization: str) -> str:
+    return {
+        "horizontal": "水平极化（H）",
+        "vertical": "垂直极化（V）",
+        "circular": "圆极化",
+    }.get(polarization, polarization or "—")
 
 
 def _antenna_statuses(station: station_source.WeatherStation) -> list[schemas.AntennaStatus]:
@@ -690,6 +694,7 @@ def _station_views(ctx: PlatformContext, snapshot: dict[str, Any]) -> list[schem
                 region=station.region,
                 antennas=_antenna_counts(station),
                 antennas_total=len(station.antennas),
+                antennas_enabled=sum(1 for antenna in station.antennas if antenna.enabled),
                 station_enabled=station.enabled,
                 station_outage_now=station.outage_now,
                 station_outage_count=station.outage_count,
@@ -736,7 +741,7 @@ def _map_spec(ctx: PlatformContext, snapshot: dict[str, Any], items: list[schema
             f"阵风 {_fmt(st.forecast_max_gust_ms)} m/s"
             f"｜站址{'启用' if st.station_enabled else '停用'}"
             f"{'·维护中' if st.station_outage_now else ''}"
-            f" · 天线 {st.antennas.total}/{st.antennas_total} 启用"
+            f" · 天线 {st.antennas_enabled}/{st.antennas_total} 启用"
             f" · 24h 最大雨衰 {_fmt(st.rain_fade_max_24h_db)} dB"
             f"（余量 {_fmt(st.rain_fade_remaining_margin_db)} dB）"
         )
@@ -1048,7 +1053,13 @@ def _clean_points(raw_points: list[tuple[datetime, float | None]]) -> list[Chart
     return points
 
 
-def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> ChartSpec:
+def build_series(
+    ctx: PlatformContext,
+    station_id: str | None,
+    metric: str,
+    antenna_id: str | None = None,
+    elevation_deg: float | None = None,
+) -> ChartSpec:
     station = _resolve_station(ctx, station_id)
     cfg = load_weather_config()
     th = thresholds()
@@ -1114,13 +1125,33 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
         raw = ((snapshot.get("stations") or {}).get(station.id) or {})
         forecast = raw.get("forecast") or {}
         settings = _fade_settings()
+        if antenna_id:
+            selected_antenna = next((a for a in station.antennas if a.id == antenna_id), None)
+            if selected_antenna is None:
+                raise AppError(
+                    "NOT_FOUND",
+                    404,
+                    "天线不存在",
+                    f"站点 {station.id} 下不存在天线 {antenna_id}",
+                )
+            if not rain_fade.is_ka_antenna(selected_antenna):
+                raise AppError(
+                    "BAD_REQUEST",
+                    400,
+                    "天线频段不支持",
+                    f"Ka 雨衰仅支持 Ka/KAS 天线，{selected_antenna.id} 的频段为 {selected_antenna.band_mode}",
+                )
+        fade_elevation = settings["elevation_deg"] if elevation_deg is None else float(elevation_deg)
+        if not 5.0 <= fade_elevation <= 90.0:
+            raise AppError("BAD_REQUEST", 400, "参数不合法", "雨衰仰角需在 5~90° 之间")
         fade = rain_fade.analyze_station_rain_fade(
             station,
             forecast.get("points") or [],
-            elevation_deg=settings["elevation_deg"],
+            elevation_deg=fade_elevation,
             default_frequency_ghz=settings["default_frequency_ghz"],
             default_polarization=settings["default_polarization"],
             default_clear_sky_margin_db=settings["default_clear_sky_margin_db"],
+            antenna_id=antenna_id,
         )
         if fade is None:
             return ChartSpec(
@@ -1146,15 +1177,23 @@ def build_series(ctx: PlatformContext, station_id: str | None, metric: str) -> C
                     )
                 )
         source = forecast.get("source") or "—"
+        antenna_text = (
+            f"{fade.link.antenna_name}（{fade.link.antenna_id}，{fade.link.band_mode}"
+            f"{'，停用' if not fade.link.antenna_enabled else ''}）"
+        )
+        band_text = (
+            f"{fade.link.frequency_ghz:g} GHz · {_polarization_label(fade.link.polarization)} · "
+            f"晴空余量 {fade.link.clear_sky_margin_db:g} dB"
+        )
         if demo:
             subtitle = (
-                f"{station.name}（{station.id}） · 示例数据 · Ka 天线 {fade.link.antenna_id} · "
+                f"{station.name}（{station.id}） · 示例数据 · Ka 天线 {antenna_text} · {band_text} · "
                 f"仰角 {fade.link.elevation_deg:g}°"
             )
         else:
             subtitle = (
                 f"{station.name}（{station.id}） · {horizon_hours}h 预报（{source}） · "
-                f"Ka 天线 {fade.link.antenna_id} · {fade.link.frequency_ghz:g} GHz · "
+                f"Ka 天线 {antenna_text} · {band_text} · "
                 f"仰角 {fade.link.elevation_deg:g}°"
             )
             if stale:
