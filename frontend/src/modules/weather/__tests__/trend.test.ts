@@ -49,6 +49,24 @@ describe("趋势时间窗 24/48/72h", () => {
     expect(resolveTrendWindow(start, new Date(NOW + 5 * 3_600_000).toISOString(), NOW).hours).toBe(24);
   });
 
+  it("已过期的时间窗自动回退到当前时刻起的同长度未来窗口", () => {
+    const staleStart = new Date(NOW - 48 * 3_600_000).toISOString();
+    const staleEnd = new Date(NOW - 24 * 3_600_000).toISOString();
+    expect(resolveTrendWindow(staleStart, staleEnd, NOW)).toMatchObject({
+      hours: 24,
+      startMs: NOW,
+      endMs: NOW + 24 * 3_600_000,
+      fromContext: false,
+    });
+    const stale72 = new Date(NOW - 72 * 3_600_000).toISOString();
+    expect(resolveTrendWindow(stale72, new Date(NOW).toISOString(), NOW)).toMatchObject({
+      hours: 72,
+      startMs: NOW,
+      endMs: NOW + 72 * 3_600_000,
+      fromContext: false,
+    });
+  });
+
   it("按窗口裁剪序列并重算标题、副标题与峰值标注", () => {
     const start = NOW;
     const spec24 = windowChartSpec(SPEC, start, start + 24 * 3_600_000, 24);

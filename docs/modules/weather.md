@@ -81,7 +81,7 @@
 - `fixtures/demo_fixtures.py`：4 站确定性示例值（KSH 平静、HS 平静、JMS 关注、HN 降雨严重/阵风警告），时间对齐演示基准 `2026-12-21T01:00:00Z` 逐小时生成；页面、摘要、产物均标注“示例数据”。
 - 演示模式不加载在线雷达/底图：`/radar/frames` 返回 `available=false, note="演示模式不加载在线雷达"`，瓦片接口返回 404，前端地图以离线示意底图展示站点。
 - 产物：每次聚合/概览刷新覆盖写 `backend/var/artifacts/weather/station_risk.json`（`GET /api/v1/platform/artifacts/weather/station_risk`）：items 含各站实况与 24h 预报峰值，以及 `forecast_max_rain_fade_db` / `forecast_max_rain_fade_at_utc`（由快照逐小时预报离线按 ITU-R P.838/P.618 计算，不访问网络；data 顶层带 `rain_fade_frequency_ghz`、`forecast_window_hours`；有效载荷控制 ≤1600 字符供 AI 上下文读取），`summary.json` 由底座写入。
-- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（含 24h 最大雨衰、Ka 余量与站址/天线状态，点击行选站）、站址与天线状态面板（坐标/海拔/启用/维护/各天线 Ka 频率、极化、晴空余量）、趋势（降雨率 / 阵风 / Ka 雨衰切换；趋势区 24h/48h/72h 时间窗；选择 Ka 雨衰时可选仅 KA/KAS 天线并输入仰角实时重算）、页头“补数据”按钮（手动触发 `POST /api/v1/weather/refresh`）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
+- 页面 `/m/weather`：KPI 行（四张站点卡片随当前选中站点切换）、站点与雷达地图（点击选站 / 拖动平移 / 缩放 / 雷达帧播放）、当前告警、站点实况与 24h 峰值表（含 24h 最大雨衰、Ka 余量与站址/天线状态，点击行选站）、站址与天线状态面板（坐标/海拔/启用/维护/各天线 Ka 频率、极化、晴空余量）、趋势（降雨率 / 阵风 / Ka 雨衰切换；趋势区 24h/48h/72h 时间窗，已过期的 URL 窗口自动重置为当前时刻起的同长度窗口；选择 Ka 雨衰时可选仅 KA/KAS 天线并输入仰角实时重算，所选窗口全为 0 dB 时显示原因提示）、页头“补数据”按钮（手动触发 `POST /api/v1/weather/refresh`）；`station_id` 与 `start_utc`/`end_utc` 写回 URL。
 
 ## 已知限制
 
@@ -92,3 +92,4 @@
 5. 未接入 NMC 气象预警与 0–24h go/no-go 评估（内嵌 envsvc 未拷入 alerts/mission 服务），可后续扩展。
 6. 站点/天线主数据由模块 B 维护（ID 形如 `st-ksh`；天线启用、维护区间与 Ka 链路参数随 B 更新），本模块只读使用；B 数据缺失时回退底座 `config/catalog`。天线口径等未配置字段不参与气象计算。
 7. 真实模式上游失败且无任何缓存时，页面显示 502 错误卡片与 `trace_id`；有旧结果时显示上次结果并提示“已陈旧”。
+8. 若站点 0°C 层（雨顶）低于站址高度（如冬季高海拔的喀什，站址 1289 m 高于预报 0°C 层约 610~850 m），按模型无液态雨衰，曲线为 0 dB 基线而非数据缺失；实况获取失败提示（如 `NoSourceAvailable`）只影响实况字段，不影响基于预报的雨衰曲线。

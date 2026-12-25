@@ -121,23 +121,31 @@ export default function WeatherOverview() {
   });
   const seriesQuery =
     metric === "rain_rate" ? rainSeriesQuery : metric === "wind_gust" ? gustSeriesQuery : fadeSeriesQuery;
-  const trendWindow = useMemo(
-    () => resolveTrendWindow(ctx.startUtc, ctx.endUtc, nowUtc().valueOf()),
-    [ctx.startUtc, ctx.endUtc],
-  );
+  const trendWindow = resolveTrendWindow(ctx.startUtc, ctx.endUtc, nowUtc().valueOf());
   const applyTrendWindow = (hours: number) => {
     const start = nowUtc();
     patch({ start_utc: toIsoZ(start), end_utc: toIsoZ(start.add(hours, "hour")) });
   };
   useEffect(() => {
-    if (!trendWindow.fromContext) applyTrendWindow(24);
+    if (!trendWindow.fromContext) applyTrendWindow(trendWindow.hours);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [trendWindow.fromContext, trendWindow.hours]);
   const windowedSeries = useMemo(() => {
     const spec = seriesQuery.data;
     if (!spec) return undefined;
     return windowChartSpec(spec, trendWindow.startMs, trendWindow.endMs, trendWindow.hours);
   }, [seriesQuery.data, metric, trendWindow.startMs, trendWindow.endMs, trendWindow.hours]);
+  const fadeWindowValues = useMemo(() => {
+    if (metric !== "rain_fade") return [];
+    return (windowedSeries?.series ?? [])
+      .flatMap((item) => item.points ?? [])
+      .map((point) => point.value)
+      .filter((value): value is number => typeof value === "number");
+  }, [metric, windowedSeries]);
+  const fadeAllZero =
+    metric === "rain_fade" &&
+    fadeWindowValues.length > 0 &&
+    fadeWindowValues.every((value) => value <= 0);
   const stationKpis = useMemo(
     () =>
       buildStationKpis(
@@ -519,6 +527,14 @@ export default function WeatherOverview() {
                   <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                     仅可选 KA/KAS 天线；极化、频率与余量取自调度中心
                   </span>
+                </div>
+              ) : null}
+              {fadeAllZero ? (
+                <div style={{ marginBottom: 12 }}>
+                  <InfoBanner
+                    type="info"
+                    message="所选时段 Ka 雨衰均为 0 dB：按当前模型，站点上方没有有效液态降雨（0°C 层低于站址时按 0 处理，降水可能为雪/冰相态），或预报降雨率为 0；曲线为 0 基线，不是数据缺失。"
+                  />
                 </div>
               ) : null}
               <QueryState

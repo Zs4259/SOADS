@@ -16,7 +16,7 @@ function isTrendHours(value: number): value is TrendHours {
   return (TREND_WINDOWS as readonly number[]).includes(value);
 }
 
-/** 趋势时间窗：优先读取 URL 的 start_utc/end_utc，默认未来 24h。 */
+/** 趋势时间窗：优先读取 URL 的 start_utc/end_utc；已过期的窗口回退为当前时刻起的同长度窗口。 */
 export function resolveTrendWindow(
   startUtc: string | undefined,
   endUtc: string | undefined,
@@ -26,7 +26,15 @@ export function resolveTrendWindow(
   const end = utcEpochMs(endUtc);
   if (start !== null && end !== null && end > start) {
     const hours = Math.round((end - start) / 3_600_000);
-    if (isTrendHours(hours)) return { startMs: start, endMs: end, hours, fromContext: true };
+    if (isTrendHours(hours)) {
+      if (end > nowMs) return { startMs: start, endMs: end, hours, fromContext: true };
+      return {
+        startMs: nowMs,
+        endMs: nowMs + hours * 3_600_000,
+        hours,
+        fromContext: false,
+      };
+    }
   }
   return { startMs: nowMs, endMs: nowMs + 24 * 3_600_000, hours: 24, fromContext: false };
 }
