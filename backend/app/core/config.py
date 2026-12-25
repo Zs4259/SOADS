@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     qweather_key: str = ""
     qweather_host: str = ""
     donki_api_key: str = ""
+    # Space-Track（可选；配置后主星/衰减参考星 GP 优先走 Space-Track，失败自动回退 CelesTrak）
+    spacetrack_user: str = ""
+    spacetrack_password: str = ""
 
     @field_validator("satops_demo_mode", mode="before")
     @classmethod
@@ -99,6 +102,8 @@ class PlatformConfig(BaseModel):
     qweather_key: str = Field(default="", repr=False)
     qweather_host: str = ""
     donki_api_key: str = Field(default="", repr=False)
+    spacetrack_user: str = Field(default="", repr=False)
+    spacetrack_password: str = Field(default="", repr=False)
 
     @field_validator("demo_as_of_utc", mode="before")
     @classmethod
@@ -127,6 +132,10 @@ class PlatformConfig(BaseModel):
     @property
     def llm_configured(self) -> bool:
         return bool(self.llm_base_url.strip() and self.llm_model.strip())
+
+    @property
+    def spacetrack_configured(self) -> bool:
+        return bool(self.spacetrack_user.strip() and self.spacetrack_password)
 
     def public_view(self) -> PublicConfig:
         """只输出白名单字段，密钥永不出现。"""
@@ -198,6 +207,8 @@ def load_config(root: Path = REPO_ROOT, settings: Settings | None = None) -> Pla
             qweather_key=settings.qweather_key.strip(),
             qweather_host=settings.qweather_host.strip(),
             donki_api_key=settings.donki_api_key.strip(),
+            spacetrack_user=settings.spacetrack_user.strip(),
+            spacetrack_password=settings.spacetrack_password,
             llm_base_url=settings.llm_base_url.strip(),
             llm_api_key=settings.llm_api_key,
             llm_model=settings.llm_model.strip(),

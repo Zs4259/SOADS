@@ -7,7 +7,7 @@
 | 状态 | 真实数据版本（站点/天线/Ka 天线参数取自模块 B 运行时数据；实况与 24~72h 预报统一 Open-Meteo；24~72h Ka 雨衰趋势、站址/天线状态监测、分级告警、RainViewer 雷达；不依赖外部 8101 服务）；`demo_mode` 仍可用确定性 fixture 离线演示 |
 | 后端目录 | `backend/app/modules/weather/` |
 | 前端目录 | `frontend/src/modules/weather/` |
-| 入口 URL | `/m/weather`（支持 `station_id`、`start_utc`、`end_utc` 深链接） |
+| 入口 URL | `/m/weather`（态势总览）、`/m/weather/warnings`（极端天气预警，独立子页）；支持 `station_id`、`start_utc`、`end_utc` 深链接 |
 | API 前缀 | `/api/v1/weather` |
 | 配置文件 | `config/modules/weather.yaml` |
 | 站点/天线来源 | 优先只读模块 B 的运行时 `backend/var/schedule/resources.json`（站点、天线、频段能力随 B 页面维护实时更新）；文件不可用时回退 `config/catalog/{stations,antennas}.yaml` |
@@ -19,6 +19,8 @@
 | GET | `/api/v1/weather/overview` | `WeatherOverview` | 站点实况 + 24h 预报峰值（`stations`）、KPI（≤6）、`map: MapSpec`、告警计数、来源与数据状态 |
 | POST | `/api/v1/weather/refresh` | `WeatherOverview` | 手动补数据：忽略快照缓存 TTL，立即重新抓取 Open-Meteo 实况与 72h 预报，成功后覆盖缓存与落盘快照（演示模式返回示例数据，不访问网络）；失败保留上次结果并返回 ProblemDetails |
 | GET | `/api/v1/weather/series?station_id=&metric=rain_rate\|wind_gust\|rain_fade&antenna_id=&elevation_deg=` | `ChartSpec` | 单 Y 轴趋势：降雨率 mm/h、阵风 m/s、Ka 雨衰 dB 均返回未来最多 72h 逐小时序列，页面按 URL 时间窗裁剪为 24/48/72h；`rain_fade` 可选 `antenna_id`（仅 KA/KAS 天线）与 `elevation_deg`（5~90°）实时重算，缺省取启用 Ka 天线最坏情况与配置仰角 |
+| GET | `/api/v1/weather/extreme-warnings` | `ExtremeWarningsResponse` | 极端天气预警（子页 `/m/weather/warnings`）：抓取 **中央气象台 NMC 预警信号公开列表**（`http://www.nmc.cn/rest/findAlarm`，与 ORBITAL / ENV Gateway 预警页同源，由本模块后端直接抓取并缓存，不依赖 8101）；仅保留配置 `extreme_warnings.regions`（默认：喀什 ST-KSH、海事/上海 ST-HS、佳木斯 ST-JMS、海南 ST-HN）且 `extreme_warnings.types`（暴雨/暴雪/台风/雷雨大风/大风/海上大风/海区大风/强季风/冰雹/沙尘暴；雷电、寒潮、低温、道路结冰、大雾、高温、干旱等已排除）内的预警，其余地区/类型隐藏；返回 `items`、`regions`（命中计数）、`types`、`total/source_total/excluded_count`、四级计数、`kpis`、`sources`、`demo_mode/stale`；颜色映射：红→严重、橙→警告、黄→关注、蓝→提示；内存缓存 10 分钟 + 磁盘缓存 `var/weather/extreme_warnings_cache.json`，上游失败回退旧缓存并标 stale |
+| POST | `/api/v1/weather/extreme-warnings/refresh` | `ExtremeWarningsResponse` | 手动刷新极端天气预警：忽略缓存重新抓取 NMC 预警列表并按配置过滤；失败且无缓存返回 502/504 |
 | GET | `/api/v1/weather/radar/frames` | `RadarFrames` | RainViewer 雷达帧列表（`frame_id`、`time_utc`、经后端代理的瓦片 URL 模板）；演示模式 `available=false` |
 | GET | `/api/v1/weather/radar/tiles/{frame_id}/{z}/{x}/{y}` | image/png | 雷达瓦片代理（RainViewer，内存 LRU 缓存） |
 | GET | `/api/v1/weather/radar/basemap/{z}/{x}/{y}` | image/jpeg | 底图瓦片代理（Esri Dark Gray Canvas） |
@@ -35,6 +37,7 @@
 | 实况 | Open-Meteo（免密钥） | 固定 `current_sources=open_meteo`，降雨率/阵风/0°C 层均来自 Open-Meteo 实况；envsvc 缓存 600s |
 | 24~72h 预报 | Open-Meteo（逐小时，含阵风/0°C 层） | 固定 `forecast_sources=open_meteo`；实况经内嵌 envsvc，72h 预报由本模块自己的 Open-Meteo 取数链路获取（`forecast_horizon_hours=72`，快照缓存 300s）。概览/告警峰值仍取前 24h（`forecast_hours=24`），趋势区可切换 24/48/72h 并将 `start_utc`/`end_utc` 写回 URL |
 | Ka 雨衰 24~72h | 本模块 ITU-R P.838/P.618 简化模型（`rain_fade.py`，承接前期原型逻辑） | 基于 Open-Meteo 逐小时降水与 0°C 层，按模块 B 天线（只读）的频率/极化/晴空余量/最低剩余余量/速率档计算逐小时雨衰、剩余余量与可用速率；趋势区可选站点下任一 KA/KAS 天线并输入仰角实时重算，缺省取启用 Ka 天线最坏情况与配置仰角 30°；B 无可用配置时回退 `weather.yaml` 默认 30 GHz 圆极化、链路余量 6 dB |
+| 极端天气预警 | 中央气象台 NMC `http://www.nmc.cn/rest/findAlarm`（分页抓取当前生效预警，字段：`alertid/issuetime/url/title`；本地缓存 10 分钟；`config/modules/weather.yaml` 的 `extreme_warnings.regions` / `types` 白名单过滤） | 子页 `/m/weather/warnings`：只显示关注地区（4 个地面站所在省/地区）的极端天气预警，展示官方标题、类型、颜色、发布单位、UTC 时间并可点击查看 NMC 原文；不改变模块既有气象态势总览 |
 | 雷达/底图 | RainViewer `https://api.rainviewer.com/public/weather-maps.json` + `https://tilecache.rainviewer.com{path}/256/{z}/{x}/{y}/4/1_1.png`、Esri Dark Gray 底图 | 后端代理：帧列表缓存 300s、瓦片 LRU 缓存、主机白名单 + `path` 正则 `^/v2/radar/[0-9a-f]+$`；前端不直连外网 |
 | 站点/天线 | 模块 B 的 `<data_dir>/schedule/resources.json`（只读） | 站点 ID/名称/经纬度/海拔/启用状态/维护区间，以及天线的启用/维护状态、频段、Ka 频率/极化/晴空余量/最低剩余余量/速率档取自 B 配置；表格“天线”列按 B 天线清单统计 KA/KAS/S 能力（含停用天线，口径与 B 站点列表一致），“站址/天线状态”列另显示启用/总数；B 文件缺失时回退 `config/catalog`，不硬编码站点列表 |
 
@@ -89,7 +92,7 @@
 2. 阵风预报只来自 Open-Meteo（网关默认和风预报无阵风）；实况阵风由网关自动用 Open-Meteo 补齐。数值为模式/反演值，不是站点实测。
 3. 雨衰模型为简化 ITU-R P.838/P.618（瞬时雨强代替 R0.01，仅 20/30 GHz），工程量级估算；站址海拔 ≥ 0°C 层时雨衰按 0 处理；不改变调度模块自己的雨衰计算。
 4. 雷达为 RainViewer 免费档：past 约 13 帧（10 分钟一帧、2h），无 nowcast；单片上游耗时 0.7–3.8s，首次加载较慢；需遵守其署名与合理缓存要求。
-5. 未接入 NMC 气象预警与 0–24h go/no-go 评估（内嵌 envsvc 未拷入 alerts/mission 服务），可后续扩展。
+5. 已接入中央气象台 NMC 极端天气预警（仅关注地区 + 极端类型白名单，见子页 `/m/weather/warnings`）；尚未接入 0–24h go/no-go 评估（内嵌 envsvc 未拷入 mission 服务），可后续扩展。
 6. 站点/天线主数据由模块 B 维护（ID 形如 `st-ksh`；天线启用、维护区间与 Ka 链路参数随 B 更新），本模块只读使用；B 数据缺失时回退底座 `config/catalog`。天线口径等未配置字段不参与气象计算。
 7. 真实模式上游失败且无任何缓存时，页面显示 502 错误卡片与 `trace_id`；有旧结果时显示上次结果并提示“已陈旧”。
 8. 若站点 0°C 层（雨顶）低于站址高度（如冬季高海拔的喀什，站址 1289 m 高于预报 0°C 层约 610~850 m），按模型无液态雨衰，曲线为 0 dB 基线而非数据缺失；实况获取失败提示（如 `NoSourceAvailable`）只影响实况字段，不影响基于预报的雨衰曲线。

@@ -3,7 +3,9 @@ orbit:
   demo_note: "示例数据：源自 2026-12-17/18 真实运行结果并平移至演示基准时刻，非实时预报"
   demo_anchor_utc: "2026-12-21T01:00:00Z"
   default_window_days: 7
-  window_presets_days: [3, 5, 7]
+  window_min_days: 1
+  window_max_days: 14
+  window_presets_days: [1, 3, 5, 7, 14]
 
   satellites:
     primaries:
@@ -13,7 +15,7 @@ orbit:
         label: "智慧天网一号 01A（主星）"
         cospar_id: "24087A"
         regime: "meo"
-        tle_file: "data/tle_59705.txt"
+        tle_file: "data/tle_59705.txt"   # 仅当 Space-Track 与 CelesTrak 都不可用时的离线回退
       - id: "59706"
         norad_id: 59706
         name: "ZHIHUI TIANWANG-1 01B"
@@ -22,22 +24,29 @@ orbit:
         regime: "meo"
         tle_file: "data/tle_59706.txt"
     decay_reference:
-      - { id: "25544", norad_id: 25544, name: "ISS (ZARYA)", label: "ISS（LEO 参考）", regime: "leo" }
-      - { id: "48274", norad_id: 48274, name: "CSS (TIANHE)", label: "天和核心舱（LEO 参考）", regime: "leo" }
-      - { id: "20580", norad_id: 20580, name: "HST", label: "HST（LEO 参考）", regime: "leo" }
-      - { id: "43013", norad_id: 43013, name: "NOAA 20", label: "NOAA 20（LEO 参考）", regime: "leo" }
+      - { id: "25544", norad_id: 25544, name: "ISS (ZARYA)", label: "ISS（LEO 参考 420 km / 51.6°）", regime: "leo" }
+      - { id: "48274", norad_id: 48274, name: "CSS (TIANHE-1)", label: "天和核心舱（LEO 参考 390 km / 41.5°）", regime: "leo" }
+      - { id: "39452", norad_id: 39452, name: "SWARM A", label: "Swarm A（LEO 参考 460 km / 87.3°）", regime: "leo" }
+      - { id: "20580", norad_id: 20580, name: "HST", label: "HST（LEO 参考 535 km / 28.5°）", regime: "leo" }
+      - { id: "43013", norad_id: 43013, name: "NOAA 20", label: "NOAA 20（LEO 参考 825 km / 98.7°）", regime: "leo" }
+      - { id: "46984", norad_id: 46984, name: "S6 MICHAEL FREILICH", label: "Sentinel-6A（LEO 参考 1336 km / 66°）", regime: "leo" }
 
   screening:
-    horizon_days: 7
+    horizon_days: 14            # 一次计算覆盖最大时间窗（页面可选 1–14 天）
     step_seconds: 60
-    threshold_km: 5.0          # 告警阈值（≤5 km 生成事件简报）
-    watch_radius_km: 25.0      # 监测半径（5–25 km 为监测级）
+    threshold_km: 5.0           # 告警阈值（≤5 km 生成事件简报；与 SOCRATES 一致）
+    watch_radius_km: 25.0       # 监测半径（5–25 km 为监测级）
     merge_window_minutes: 10
     max_rel_speed_km_s: 16.0
+    epoch_stale_days: 7.0       # TLE 历元距 TCA 超过 7 天标记陈旧
     levels_km:
       red: 1.0
       orange: 3.0
       yellow: 5.0
+    speed_escalation:           # 高速接近：监测级 → 关注级（阈值可调）
+      enabled: true
+      min_rel_speed_km_s: 10.0
+      max_miss_distance_km: 10.0
     severity_map:
       red: critical
       orange: warning
@@ -51,6 +60,20 @@ orbit:
     cache_hours: 12   # 群组编目缓存（小时）；慢网络下减少重复下载 7.7MB active 群组
     max_epoch_age_days: 30
     shell_margin_km: 80
+    manual_refresh_shell_minutes: 15   # 手动刷新时 Space-Track 包络编目最短缓存（避免频繁拉取）
+    spacetrack_shell:           # Space-Track 包络编目：所有近/远地点与主星高度带相交的目标（全部类型）
+      enabled: true
+      query_margin_km: 200      # 包络查询余量（在主星平均近/远地点±壳层余量外再放宽，最终由筛查精确过滤）
+      periapsis_max_km: 20600   # 无主星 OMM 时的回退边界
+      apoapsis_min_km: 19800
+      cache_hours: 12
+      timeout_s: 120
+
+  spacetrack:
+    gp_cache_minutes: 60        # 单星最新 GP 缓存（GP 类限 1 次/小时）
+    manual_refresh_min_minutes: 5   # 手动刷新时主星 GP 最短缓存节流
+    history_cache_hours: 168    # gp_history 本地持久化（原则上下载一次，7 天后才考虑刷新）
+    timeout_s: 60
 
   pc_demo:
     enabled: true
@@ -63,18 +86,33 @@ orbit:
   decay:
     targets:
       - { norad: 25544, name: "ISS (ZARYA)" }
-      - { norad: 48274, name: "CSS (TIANHE)" }
+      - { norad: 48274, name: "CSS (TIANHE-1)" }
+      - { norad: 39452, name: "SWARM A" }
       - { norad: 20580, name: "HST" }
       - { norad: 43013, name: "NOAA 20" }
+      - { norad: 46984, name: "S6 MICHAEL FREILICH" }
     snapshot_dates: ["20230125", "20230424", "20240108", "20240311", "20240409", "20240513",
                      "20240616", "20240808", "20241007", "20241103", "20250203", "20250523",
                      "20250901", "20251220", "20260406", "20260501"]
-    maneuver_threshold_km_per_day: -0.2
+    maneuver_threshold_km_per_day: -0.2   # decay_rate 低于该值（净升轨）视为疑似机动
+    maneuver_positive_da_km: 0.05         # 单区间半长轴正向突增超过该值也视为疑似机动（轨道保持）
+    history_days: 400                     # Space-Track gp_history 回溯天数
+    history_cache_hours: 168              # 逐日历史本地缓存时长
+    min_interval_hours: 6.0               # 相邻 GP 最小间隔（过短噪声大）
+    max_interval_days: 5.0
+    lag_max_days: 10                      # 滞后扫描范围 0..10 天
+    altitude_bands_km:
+      - { name: "低轨-低（≤450 km）", max_altitude_km: 450 }
+      - { name: "低轨-中（450–800 km）", max_altitude_km: 800 }
+      - { name: "低轨-高（>800 km）", max_altitude_km: null }
+    forecast_step_seconds: 3600           # SGP4 外推输出步长（FR-C4 默认 1 小时）
+    chart_history_days: 60                # 衰减曲线展示的历史天数上限（与 7–14 天外推同屏可读）
 
   space_weather:
     analysis_start_date: "2023-01-01"
     events_days: 30
     daily_chart_days: 120
+    kp_chart_days: 7
     gateway_timeout_s: 10.0
     thresholds:
       kp_watch: 5.0
@@ -85,9 +123,29 @@ orbit:
       dst_critical_nt: -100.0
       proton_watch_pfu: 1.0
       proton_warning_pfu: 10.0
+      proton100_watch_pfu: 1.0
+      proton100_warning_pfu: 10.0
+      electron_watch_pfu: 1000.0
+      electron_warning_pfu: 10000.0
+      bz_watch_nt: -10.0
+      bz_warning_nt: -20.0
+
+  advisories:                    # 空间天气预警播报（独立页面 /m/orbit/advisories；真实模式接入）
+    alerts_days: 7               # NOAA SWPC 警报/预警/关注保留天数
+    donki_days: 14               # NASA DONKI 事件回溯天数
+    timeout_s: 20.0
+    donki_base: "https://ccmc.gsfc.nasa.gov/DONKI-API/get"   # 2026-09 起新 DONKI API（免 key）
+    cache_seconds:
+      swpc_alerts: 600
+      swpc_scales: 600
+      kp_forecast: 1800
+      forecast_text: 1800
+      drap: 600
+      aurora: 900
+      donki: 1800
 
   cache:
-    result_ttl_s: 1800
+    result_ttl_s: 900
     stale_after_seconds: 7200
 
   upstream:

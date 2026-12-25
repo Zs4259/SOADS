@@ -93,3 +93,55 @@ def propagate_one(sat: Satrec, jd: float, fr: float) -> tuple[int, np.ndarray, n
 
 def geocentric_alt_km(r: np.ndarray) -> float:
     return float(np.linalg.norm(r) - RE)
+
+
+def osculating_a_km(r: np.ndarray, v: np.ndarray) -> float:
+    """Osculating semi-major axis from TEME position/velocity (km): a = 1/(2/r - v^2/mu)."""
+    rn = float(np.linalg.norm(r))
+    vn2 = float(np.dot(v, v))
+    return 1.0 / (2.0 / rn - vn2 / MU)
+
+
+# --------------------------------------------------------------------------
+# TEME → ITRF-like ECEF（仅用 GMST 绕 Z 旋转；UT1≈UTC、忽略极移与岁差章动残差，
+# 位置误差在米级，足够 3D 态势展示；业务定轨请用完整 EOP）
+# --------------------------------------------------------------------------
+
+def gmst_rad(jd: float, fr: float = 0.0) -> float:
+    """Greenwich Mean Sidereal Time (rad)，IAU 1982 多项式，输入 UTC 儒略日（UT1≈UTC）。"""
+    d = (jd - 2451545.0) + fr
+    t = d / 36525.0
+    deg = 280.46061837 + 360.98564736629 * d + 0.000387933 * t * t - (t * t * t) / 38710000.0
+    return float(np.radians(deg % 360.0))
+
+
+def teme_to_ecef(r: np.ndarray, jd: float, fr: float = 0.0) -> np.ndarray:
+    """TEME 位置 → ECEF（R3(GMST) 旋转），km。"""
+    theta = gmst_rad(jd, fr)
+    c, s = np.cos(theta), np.sin(theta)
+    x, y, z = float(r[0]), float(r[1]), float(r[2])
+    return np.array([c * x + s * y, -s * x + c * y, z])
+
+
+_WGS84_F = 1.0 / 298.257223563
+_WGS84_E2 = _WGS84_F * (2.0 - _WGS84_F)
+
+
+def ecef_to_geodetic(r: np.ndarray) -> tuple[float, float, float]:
+    """ECEF km → (lat_deg, lon_deg, alt_km)，WGS-84 椭球（迭代法，mm 级收敛）。"""
+    x, y, z = float(r[0]), float(r[1]), float(r[2])
+    lon = float(np.degrees(np.arctan2(y, x)))
+    p = float(np.hypot(x, y))
+    if p < 1e-9:
+        lat = 90.0 if z >= 0 else -90.0
+        return lat, lon, abs(z) - RE * (1.0 - _WGS84_F)
+    lat = float(np.arctan2(z, p * (1.0 - _WGS84_E2)))
+    for _ in range(8):
+        sin_lat = np.sin(lat)
+        n = RE / np.sqrt(1.0 - _WGS84_E2 * sin_lat * sin_lat)
+        alt = p / np.cos(lat) - n
+        lat = float(np.arctan2(z, p * (1.0 - _WGS84_E2 * n / (n + alt))))
+    sin_lat = np.sin(lat)
+    n = RE / np.sqrt(1.0 - _WGS84_E2 * sin_lat * sin_lat)
+    alt = p / np.cos(lat) - n
+    return float(np.degrees(lat)), lon, float(alt)

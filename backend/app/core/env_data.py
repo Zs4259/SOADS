@@ -213,8 +213,13 @@ class EnvDataService:
     # 空间天气：当前实况 + 事件（SWPC + DONKI）
     # ------------------------------------------------------------------
 
-    def space_current_and_events(self, *, limit: int = 20, timeout: float = 30.0) -> dict[str, Any]:
-        cur_res = self._gather([self._space.get_current()], timeout)[0]
+    def space_current_and_events(self, *, limit: int = 20, timeout: float = 30.0,
+                                 wait_fresh: bool = False) -> dict[str, Any]:
+        """空间天气实况 + 事件。wait_fresh=True 时先同步拉取新数据（不用旧缓存立即返回），失败再回退旧缓存。"""
+        coro = self._space.get_current(allow_stale=not wait_fresh)
+        cur_res = self._gather([coro], timeout)[0]
+        if wait_fresh and isinstance(cur_res, BaseException):
+            cur_res = self._gather([self._space.get_current(allow_stale=True)], timeout)[0]
         current: dict[str, Any] | None = None
         meta: dict[str, Any] = {}
         if not isinstance(cur_res, BaseException):

@@ -134,6 +134,9 @@ class SwpcAdapter:
         solar_wind = (
             safe_float(latest_wind.get("proton_speed")) if latest_wind else None
         )
+        solar_wind_density = (
+            safe_float(latest_wind.get("proton_density")) if latest_wind else None
+        )
         wind_time = (
             parse_utc(latest_wind.get("time_tag")) if latest_wind else None
         )
@@ -147,6 +150,7 @@ class SwpcAdapter:
         mag_rows = payloads.get("rtsw_mag") or []
         latest_mag = latest_record(mag_rows) if isinstance(mag_rows, list) else None
         bz = safe_float(latest_mag.get("bz_gsm")) if latest_mag else None
+        imf_bt = safe_float(latest_mag.get("bt")) if latest_mag else None
         mag_time = parse_utc(latest_mag.get("time_tag")) if latest_mag else None
         if mag_time:
             observed_times.append(mag_time)
@@ -170,7 +174,9 @@ class SwpcAdapter:
             xray_flux_wm2=xray_flux,
             xray_class=classify_xray(xray_flux),
             solar_wind_speed_kms=solar_wind,
+            solar_wind_density_pcm3=solar_wind_density,
             bz_nt=bz,
+            imf_bt_nt=imf_bt,
             alerts=alerts,
             source=SourceInfo(
                 id=self.id,

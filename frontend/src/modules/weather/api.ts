@@ -7,6 +7,8 @@ type Schemas = components["schemas"];
 export type WeatherOverview = Schemas["WeatherOverview"];
 export type StationWeather = Schemas["StationWeather"];
 export type RadarFrames = Schemas["RadarFrames"];
+export type ExtremeWarningsResponse = Schemas["ExtremeWarningsResponse"];
+export type ExtremeWeatherWarning = Schemas["ExtremeWeatherWarning"];
 export type ChartSpec = Schemas["ChartSpec"];
 export type WeatherMetric = "rain_rate" | "wind_gust" | "rain_fade";
 
@@ -99,4 +101,30 @@ export function useRefreshWeather() {
       }
     },
   });
+}
+
+
+/** 极端天气预警（中央气象台 NMC 预警信号，仅关注地区 + 极端类型白名单）。 */
+export function useExtremeWarnings() {
+  return useQuery({
+    queryKey: ["weather", "extreme-warnings"],
+    queryFn: async () => {
+      try {
+        return await unwrap(api.GET("/api/v1/weather/extreme-warnings"));
+      } catch (error) {
+        throw toApiError(error);
+      }
+    },
+    refetchInterval: 120_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** 手动刷新极端天气预警：忽略后端缓存重新抓取 NMC 预警列表。 */
+export async function refreshExtremeWarnings() {
+  try {
+    return await unwrap(api.POST("/api/v1/weather/extreme-warnings/refresh"));
+  } catch (error) {
+    throw toApiError(error);
+  }
 }

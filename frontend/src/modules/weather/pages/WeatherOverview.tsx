@@ -27,6 +27,7 @@ import {
 } from "../api";
 import type { StationWeather } from "../api";
 import { RadarMap } from "../components/RadarMap";
+import { WeatherNav } from "../components/WeatherNav";
 import { buildStationKpis } from "../kpis";
 import { resolveTrendWindow, TREND_WINDOWS, windowChartSpec } from "../trend";
 
@@ -322,6 +323,7 @@ export default function WeatherOverview() {
           </div>
         }
       />
+      <WeatherNav />
       {overviewQuery.data?.demo_mode ? (
         <InfoBanner type="info">
           示例数据：演示模式（SATOPS_DEMO_MODE=1），非真实观测或预报；雷达与在线底图不加载。

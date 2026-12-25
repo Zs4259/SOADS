@@ -1,8 +1,9 @@
 import { InfoBanner, SectionCard, SeverityBadge, UtcTime } from "@/platform/ui";
+import { TimeSeriesChart } from "@/platform/charts";
 import type { SpaceWeatherEvent, SpaceWeatherIndex, SpaceWeatherPanel as Panel } from "../api";
 
 const KIND_LABELS: Record<string, string> = {
-  alert: "预警",
+  alert: "官方预警",
   flare: "耀斑",
   cme: "CME",
   storm: "地磁暴",
@@ -86,13 +87,13 @@ function EventRow({ event }: { event: SpaceWeatherEvent }) {
   );
 }
 
-/** 空间天气指数/事件卡片（指数四级着色、事件按时间倒序）。 */
+/** 空间天气指数/事件卡片（指数四级着色、近 7 天 Kp 曲线、事件按时间倒序）。 */
 export function SpaceWeatherPanel({ panel }: { panel: Panel }) {
   const events = panel.events ?? [];
   return (
     <SectionCard
       title="空间天气指数与事件"
-      extra={<span style={{ fontSize: 12, color: "var(--text-muted)" }}>四级：提示/关注/警告/严重</span>}
+      extra={<span style={{ fontSize: 12, color: "var(--text-muted)" }}>空间天气官方事件 · 四级：提示/关注/警告/严重</span>}
     >
       <div style={{ display: "grid", gap: 12 }}>
         {panel.degraded ? (
@@ -109,6 +110,7 @@ export function SpaceWeatherPanel({ panel }: { panel: Panel }) {
             <IndexCard key={index.key} index={index} />
           ))}
         </div>
+        {panel.kp_chart ? <TimeSeriesChart spec={panel.kp_chart} /> : null}
         {events.length ? (
           <ul style={{ margin: 0, padding: 0 }}>
             {events.slice(0, 8).map((event) => (

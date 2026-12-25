@@ -50,7 +50,7 @@ describe("weather 模块清单", () => {
     expect(moduleDef.title).toBe("气象态势");
     expect(moduleDef.owner).toBe("A");
     expect(moduleDef.order).toBe(10);
-    expect(moduleDef.routes.length).toBeGreaterThanOrEqual(1);
+    expect(moduleDef.routes.map((r) => r.path)).toEqual(["", "warnings"]);
   });
 });
 

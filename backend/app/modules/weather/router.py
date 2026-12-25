@@ -8,10 +8,11 @@ from app.contracts.visual import ChartSpec
 from app.core.deps import get_context
 from app.core.module import PlatformContext
 
-from .schemas import Metric, RadarFrames, WeatherOverview
+from .schemas import ExtremeWarningsResponse, Metric, RadarFrames, WeatherOverview
 from .service import (
     build_series,
     get_basemap_tile,
+    get_extreme_warnings,
     get_overview,
     get_radar_frames,
     get_radar_tile,
@@ -96,3 +97,15 @@ def basemap_tile(
         media_type=ctype or "image/jpeg",
         headers={"Cache-Control": "public, max-age=3600"},
     )
+
+
+@router.get("/extreme-warnings", response_model=ExtremeWarningsResponse,
+            summary="极端天气预警（中央气象台 NMC 预警信号；仅关注地区 + 极端类型白名单）")
+def extreme_warnings(ctx: PlatformContext = Depends(get_context)) -> ExtremeWarningsResponse:
+    return get_extreme_warnings(ctx)
+
+
+@router.post("/extreme-warnings/refresh", response_model=ExtremeWarningsResponse,
+             summary="刷新极端天气预警（忽略缓存重新抓取 NMC 预警列表并按配置过滤）")
+def extreme_warnings_refresh(ctx: PlatformContext = Depends(get_context)) -> ExtremeWarningsResponse:
+    return get_extreme_warnings(ctx, force=True)

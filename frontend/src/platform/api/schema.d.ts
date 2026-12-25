@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/orbit/advisories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 空间天气预警播报（NOAA SWPC 警报/预警 · NASA DONKI 事件 · 极区吸收/极光 · Kp 与 3 天预报） */
+        get: operations["advisories_api_v1_orbit_advisories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/advisories/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动刷新空间天气预警播报（跳过各源缓存 TTL，重新抓取 NOAA SWPC / NASA DONKI） */
+        post: operations["advisories_refresh_api_v1_orbit_advisories_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbit/conjunctions": {
         parameters: {
             query?: never;
@@ -11,7 +45,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 接近事件列表（TCA 距离初筛） */
+        /** 接近事件列表（TCA 距离初筛，含残骸/火箭体） */
         get: operations["conjunctions_api_v1_orbit_conjunctions_get"];
         put?: never;
         post?: never;
@@ -45,8 +79,42 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 选中卫星高度衰减曲线（ChartSpec 单 Y 轴 km） */
+        /** 选中卫星高度曲线（历史实测 + 未来 SGP4 外推，单 Y 轴 km） */
         get: operations["decay_api_v1_orbit_decay_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/decay/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 低轨衰减分析（逐日衰减率、相关性、滞后扫描、磁暴叠加历元、高度分组） */
+        get: operations["decay_analysis_api_v1_orbit_decay_analysis_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/globe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 3D 空间态势（主星轨道 + 接近目标/残骸 ECEF 位置与轨道） */
+        get: operations["globe_api_v1_orbit_globe_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -62,10 +130,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 轨道预警总览（KPI + 空间天气 + 衰减曲线 + 计数） */
+        /** 轨道预警总览（KPI + 空间天气 + 衰减/外推曲线 + 计数） */
         get: operations["overview_api_v1_orbit_overview_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbit/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动刷新轨道预警（跳过快照 TTL，节流拉取最新 Space-Track/CelesTrak GP 与空间天气后重算） */
+        post: operations["refresh_api_v1_orbit_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -293,6 +378,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/weather/extreme-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 极端天气预警（中央气象台 NMC 预警信号；仅关注地区 + 极端类型白名单） */
+        get: operations["extreme_warnings_api_v1_weather_extreme_warnings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/weather/extreme-warnings/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 刷新极端天气预警（忽略缓存重新抓取 NMC 预警列表并按配置过滤） */
+        post: operations["extreme_warnings_refresh_api_v1_weather_extreme_warnings_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/weather/overview": {
         parameters: {
             query?: never;
@@ -399,6 +518,113 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdvisoriesResponse */
+        AdvisoriesResponse: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Demo Mode */
+            demo_mode: boolean;
+            /** Forecast Issued At Utc */
+            forecast_issued_at_utc?: string | null;
+            /** Forecast Text */
+            forecast_text?: string | null;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Items */
+            items?: components["schemas"]["AdvisoryItem"][];
+            /** Kp Forecast */
+            kp_forecast?: components["schemas"]["KpForecastPoint"][];
+            kp_forecast_chart?: components["schemas"]["ChartSpec"] | null;
+            /** Notes */
+            notes?: string | null;
+            polar?: components["schemas"]["PolarActivity"] | null;
+            /** Scales */
+            scales?: components["schemas"]["ScaleDay"][];
+            /** Source Statuses */
+            source_statuses?: components["schemas"]["AdvisorySourceStatus"][];
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+        };
+        /** AdvisoryItem */
+        AdvisoryItem: {
+            /** Action Label */
+            action_label?: string | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "geomagnetic" | "radiation" | "radio_blackout" | "radiation_belt" | "polar" | "solar_flare" | "solar_radio" | "cme" | "high_speed_stream" | "other";
+            /** Category Label */
+            category_label: string;
+            /** Id */
+            id: string;
+            /**
+             * Is Active
+             * @default false
+             */
+            is_active: boolean;
+            /** Issued At Utc */
+            issued_at_utc: string;
+            /** Noaa Scale */
+            noaa_scale?: string | null;
+            /** Orbit Impact */
+            orbit_impact?: string | null;
+            /** Priority Label */
+            priority_label?: string | null;
+            /**
+             * Priority Score
+             * @default 0
+             */
+            priority_score: number;
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Source Key */
+            source_key: string;
+            /** Source Name */
+            source_name: string;
+            /** Source Url */
+            source_url?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Cn */
+            summary_cn?: string | null;
+            /** Title */
+            title: string;
+            /** Title Cn */
+            title_cn?: string | null;
+            /** Valid To Utc */
+            valid_to_utc?: string | null;
+        };
+        /** AdvisorySourceStatus */
+        AdvisorySourceStatus: {
+            /** Fetched At Utc */
+            fetched_at_utc?: string | null;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Note */
+            note?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "cache" | "stale_cache" | "failed";
+        };
         /** Alert */
         Alert: {
             /** Deep Link */
@@ -465,6 +691,22 @@ export interface components {
             items: components["schemas"]["Alert"][];
             /** Total */
             total: number;
+        };
+        /** AltitudeGroupStat */
+        AltitudeGroupStat: {
+            /** Mean Decay Rate Km Per Day */
+            mean_decay_rate_km_per_day?: number | null;
+            /** Median Decay Rate Km Per Day */
+            median_decay_rate_km_per_day?: number | null;
+            /**
+             * N Days
+             * @default 0
+             */
+            n_days: number;
+            /** Name */
+            name: string;
+            /** Targets */
+            targets?: string[];
         };
         /** Antenna */
         Antenna: {
@@ -708,6 +950,7 @@ export interface components {
         ConjunctionDetail: {
             /** Briefing Markdown */
             briefing_markdown?: string | null;
+            components_rtn_km?: components["schemas"]["RtnComponents"] | null;
             /** Data As Of Utc */
             data_as_of_utc: string;
             /** Data Source */
@@ -716,6 +959,11 @@ export interface components {
             disclaimer: string;
             /** Event Id */
             event_id: string;
+            /**
+             * Fast Approach
+             * @default false
+             */
+            fast_approach: boolean;
             /** Filter Stage */
             filter_stage: string;
             /**
@@ -736,6 +984,11 @@ export interface components {
             primary_altitude_km?: number | null;
             /** Primary Epoch Age Days */
             primary_epoch_age_days?: number | null;
+            /**
+             * Primary Epoch Stale
+             * @default false
+             */
+            primary_epoch_stale: boolean;
             /** Relative Position Teme Km */
             relative_position_teme_km?: number[];
             /** Relative Speed Km S */
@@ -748,6 +1001,11 @@ export interface components {
             /** Secondary Epoch Age Days */
             secondary_epoch_age_days?: number | null;
             /**
+             * Secondary Epoch Stale
+             * @default false
+             */
+            secondary_epoch_stale: boolean;
+            /**
              * Severity
              * @enum {string}
              */
@@ -759,12 +1017,18 @@ export interface components {
         };
         /** ConjunctionEvent */
         ConjunctionEvent: {
+            components_rtn_km?: components["schemas"]["RtnComponents"] | null;
             /** Data As Of Utc */
             data_as_of_utc: string;
             /** Data Source */
             data_source: string;
             /** Event Id */
             event_id: string;
+            /**
+             * Fast Approach
+             * @default false
+             */
+            fast_approach: boolean;
             /** Filter Stage */
             filter_stage: string;
             /**
@@ -779,11 +1043,25 @@ export interface components {
             /** Pc Demo */
             pc_demo?: number | null;
             primary: components["schemas"]["TargetRef"];
+            /** Primary Epoch Age Days */
+            primary_epoch_age_days?: number | null;
+            /**
+             * Primary Epoch Stale
+             * @default false
+             */
+            primary_epoch_stale: boolean;
             /** Relative Speed Km S */
             relative_speed_km_s: number;
             /** Satellite Id */
             satellite_id: string;
             secondary: components["schemas"]["TargetRef"];
+            /** Secondary Epoch Age Days */
+            secondary_epoch_age_days?: number | null;
+            /**
+             * Secondary Epoch Stale
+             * @default false
+             */
+            secondary_epoch_stale: boolean;
             /**
              * Severity
              * @enum {string}
@@ -806,11 +1084,168 @@ export interface components {
             items: components["schemas"]["ConjunctionEvent"][];
             /** Notes */
             notes?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            stats?: components["schemas"]["ScreeningStats"] | null;
             /** Threshold Km */
             threshold_km: number;
             /** Total */
             total: number;
             window: components["schemas"]["TimeWindow"];
+        };
+        /** CorrelationStats */
+        CorrelationStats: {
+            /**
+             * N
+             * @default 0
+             */
+            n: number;
+            /** Pearson P */
+            pearson_p?: number | null;
+            /** Pearson R */
+            pearson_r?: number | null;
+            /** Spearman P */
+            spearman_p?: number | null;
+            /** Spearman Rho */
+            spearman_rho?: number | null;
+        };
+        /** DailyCorrelationBlock */
+        DailyCorrelationBlock: {
+            /**
+             * N Days Used
+             * @default 0
+             */
+            n_days_used: number;
+            vs_Ap?: components["schemas"]["CorrelationStats"] | null;
+            vs_SN?: components["schemas"]["CorrelationStats"] | null;
+            vs_f107_81d?: components["schemas"]["CorrelationStats"] | null;
+            vs_f107_adj?: components["schemas"]["CorrelationStats"] | null;
+            vs_kp_max?: components["schemas"]["CorrelationStats"] | null;
+        };
+        /** DailyStormCase */
+        DailyStormCase: {
+            /** End Utc */
+            end_utc: string;
+            /** Peak Kp */
+            peak_kp: number;
+            /** Per Target */
+            per_target?: {
+                [key: string]: components["schemas"]["StormDailyTarget"];
+            };
+            /** Scale */
+            scale: string;
+            /** Start Utc */
+            start_utc: string;
+        };
+        /** DecayAnalysisResponse */
+        DecayAnalysisResponse: {
+            /** Altitude Groups */
+            altitude_groups?: components["schemas"]["AltitudeGroupStat"][];
+            /** As Of Utc */
+            as_of_utc: string;
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Caveats */
+            caveats?: string[];
+            daily_rate_chart?: components["schemas"]["ChartSpec"] | null;
+            /** Daily Storm Cases */
+            daily_storm_cases?: components["schemas"]["DailyStormCase"][];
+            /** Demo Mode */
+            demo_mode: boolean;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** History Window End Utc */
+            history_window_end_utc?: string | null;
+            /** History Window Start Utc */
+            history_window_start_utc?: string | null;
+            /** Interval Storm Cases */
+            interval_storm_cases?: components["schemas"]["IntervalStormCase"][];
+            /** Interval Targets */
+            interval_targets?: components["schemas"]["IntervalTargetStat"][];
+            /** Lag Best */
+            lag_best?: {
+                [key: string]: components["schemas"]["LagPoint"];
+            };
+            /** Lag Scan */
+            lag_scan?: {
+                [key: string]: components["schemas"]["LagPoint"][];
+            };
+            /** Method */
+            method?: {
+                [key: string]: string;
+            };
+            /** Notes */
+            notes?: string | null;
+            /** Per Target */
+            per_target?: {
+                [key: string]: components["schemas"]["DailyCorrelationBlock"];
+            };
+            pooled?: components["schemas"]["DailyCorrelationBlock"] | null;
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Storm Events Used */
+            storm_events_used?: components["schemas"]["StormEventRef"][];
+            /** Superposed Epoch */
+            superposed_epoch?: components["schemas"]["SuperposedPoint"][];
+            /** Targets */
+            targets?: components["schemas"]["DecayTargetStat"][];
+        };
+        /** DecayTargetStat */
+        DecayTargetStat: {
+            /** Altitude Km */
+            altitude_km?: number | null;
+            /** Bstar Latest */
+            bstar_latest?: number | null;
+            /** Bstar Mean */
+            bstar_mean?: number | null;
+            /** First Day Utc */
+            first_day_utc?: string | null;
+            /** Last Day Utc */
+            last_day_utc?: string | null;
+            /** Maneuvers */
+            maneuvers?: components["schemas"]["ManeuverFlag"][];
+            /** Max Decay Rate Km Per Day */
+            max_decay_rate_km_per_day?: number | null;
+            /** Mean Decay Rate Km Per Day */
+            mean_decay_rate_km_per_day?: number | null;
+            /** Median Decay Rate Km Per Day */
+            median_decay_rate_km_per_day?: number | null;
+            /** Min Decay Rate Km Per Day */
+            min_decay_rate_km_per_day?: number | null;
+            /**
+             * N Days
+             * @default 0
+             */
+            n_days: number;
+            /**
+             * N Maneuver Days
+             * @default 0
+             */
+            n_maneuver_days: number;
+            /**
+             * N Valid Days
+             * @default 0
+             */
+            n_valid_days: number;
+            /** Name */
+            name: string;
+            /** Norad Id */
+            norad_id: number;
+            /** Source */
+            source?: string | null;
         };
         /** EndpointInfo */
         EndpointInfo: {
@@ -846,6 +1281,123 @@ export interface components {
              * @enum {string}
              */
             type: "station" | "antenna" | "satellite" | "other";
+        };
+        /** ExtremeRegion */
+        ExtremeRegion: {
+            /** Key */
+            key: string;
+            /**
+             * Match Count
+             * @default 0
+             */
+            match_count: number;
+            /** Name */
+            name: string;
+            /** Station Id */
+            station_id?: string | null;
+        };
+        /** ExtremeWarningsResponse */
+        ExtremeWarningsResponse: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /**
+             * Critical Count
+             * @default 0
+             */
+            critical_count: number;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Demo Mode */
+            demo_mode: boolean;
+            /**
+             * Excluded Count
+             * @default 0
+             */
+            excluded_count: number;
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /**
+             * Info Count
+             * @default 0
+             */
+            info_count: number;
+            /** Items */
+            items?: components["schemas"]["ExtremeWeatherWarning"][];
+            /** Kpis */
+            kpis?: components["schemas"]["KpiItem"][];
+            /** Notes */
+            notes?: string | null;
+            /** Regions */
+            regions?: components["schemas"]["ExtremeRegion"][];
+            /**
+             * Source Total
+             * @default 0
+             */
+            source_total: number;
+            /** Sources */
+            sources?: components["schemas"]["SourceRef"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /** Types */
+            types?: string[];
+            /**
+             * Warning Count
+             * @default 0
+             */
+            warning_count: number;
+            /**
+             * Watch Count
+             * @default 0
+             */
+            watch_count: number;
+        };
+        /** ExtremeWeatherWarning */
+        ExtremeWeatherWarning: {
+            /** Alert Type */
+            alert_type: string;
+            /**
+             * Color
+             * @description 预警颜色：红色/橙色/黄色/蓝色
+             */
+            color: string;
+            /** Id */
+            id: string;
+            /** Issued At Utc */
+            issued_at_utc: string;
+            /** Issued Local */
+            issued_local?: string | null;
+            /** Issuer */
+            issuer?: string | null;
+            /** Matched Region Key */
+            matched_region_key: string;
+            /** Matched Region Name */
+            matched_region_name: string;
+            /** Region */
+            region?: string | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Source Name */
+            source_name: string;
+            /** Source Url */
+            source_url?: string | null;
+            /** Station Id */
+            station_id?: string | null;
+            /** Title */
+            title: string;
         };
         /** Features */
         Features: {
@@ -973,10 +1525,195 @@ export interface components {
              */
             status: "planned" | "conflict" | "unassigned";
         };
+        /** GlobeEvent */
+        GlobeEvent: {
+            /** Event Id */
+            event_id: string;
+            /**
+             * Fast Approach
+             * @default false
+             */
+            fast_approach: boolean;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "red" | "orange" | "yellow" | "blue";
+            /** Miss Distance Km */
+            miss_distance_km: number;
+            primary_position_teme: components["schemas"]["Vec3"];
+            /** Relative Speed Km S */
+            relative_speed_km_s: number;
+            /** Secondary Name */
+            secondary_name: string;
+            /** Secondary Norad Id */
+            secondary_norad_id: number;
+            /** Secondary Object Type */
+            secondary_object_type?: string | null;
+            secondary_position_teme: components["schemas"]["Vec3"];
+            /** Secondary Target Id */
+            secondary_target_id: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Tca Utc */
+            tca_utc: string;
+        };
+        /** GlobeResponse */
+        GlobeResponse: {
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Demo Mode */
+            demo_mode: boolean;
+            /**
+             * Earth Gmst Rad
+             * @default 0
+             */
+            earth_gmst_rad: number;
+            /**
+             * Earth Radius Km
+             * @default 6378.137
+             */
+            earth_radius_km: number;
+            /** Events */
+            events?: components["schemas"]["GlobeEvent"][];
+            /**
+             * Frame
+             * @default TEME
+             * @constant
+             */
+            frame: "TEME";
+            /** Generated At Utc */
+            generated_at_utc: string;
+            /** Notes */
+            notes?: string | null;
+            primary: components["schemas"]["GlobeTarget"];
+            /** Secondaries */
+            secondaries?: components["schemas"]["GlobeTarget"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            window: components["schemas"]["TimeWindow"];
+        };
+        /** GlobeTarget */
+        GlobeTarget: {
+            /** Alt Km */
+            alt_km: number;
+            /** Event Id */
+            event_id?: string | null;
+            /** Id */
+            id: string;
+            /** Lat Deg */
+            lat_deg: number;
+            /** Level */
+            level?: string | null;
+            /** Lon Deg */
+            lon_deg: number;
+            /** Miss Distance Km */
+            miss_distance_km?: number | null;
+            /** Name */
+            name: string;
+            /** Norad Id */
+            norad_id: number;
+            /** Object Type */
+            object_type?: string | null;
+            position_teme: components["schemas"]["Vec3"];
+            /** Relative Speed Km S */
+            relative_speed_km_s?: number | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "primary" | "secondary";
+            /**
+             * Severity
+             * @default info
+             * @enum {string}
+             */
+            severity: "info" | "watch" | "warning" | "critical";
+            /** Tca Utc */
+            tca_utc?: string | null;
+            /** Track Teme */
+            track_teme?: components["schemas"]["Vec3"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IntervalStormCase */
+        IntervalStormCase: {
+            /** End Utc */
+            end_utc: string;
+            /** Peak Kp */
+            peak_kp: number;
+            /** Per Target */
+            per_target?: {
+                [key: string]: components["schemas"]["IntervalStormTarget"];
+            };
+            /** Scale */
+            scale: string;
+            /** Start Utc */
+            start_utc: string;
+        };
+        /** IntervalStormTarget */
+        IntervalStormTarget: {
+            /** Decay Rate Km Per Day */
+            decay_rate_km_per_day?: number | null;
+            /**
+             * Maneuver Suspected
+             * @default false
+             */
+            maneuver_suspected: boolean;
+            /** Quiet Median Decay Km Per Day */
+            quiet_median_decay_km_per_day?: number | null;
+            /** Ratio To Quiet */
+            ratio_to_quiet?: number | null;
+            /**
+             * Valid Decay Interval
+             * @default false
+             */
+            valid_decay_interval: boolean;
+        };
+        /** IntervalTargetStat */
+        IntervalTargetStat: {
+            /**
+             * Intervals Count
+             * @default 0
+             */
+            intervals_count: number;
+            /** Mean Decay Rate Km Per Day */
+            mean_decay_rate_km_per_day?: number | null;
+            /** Name */
+            name: string;
+            /** Norad Id */
+            norad_id: number;
+            /**
+             * Snapshots Count
+             * @default 0
+             */
+            snapshots_count: number;
+            /**
+             * Valid Intervals
+             * @default 0
+             */
+            valid_intervals: number;
+        };
+        /** KpForecastPoint */
+        KpForecastPoint: {
+            /** Kp */
+            kp: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "observed" | "estimated" | "predicted";
+            /** Time Utc */
+            time_utc: string;
         };
         /** KpiItem */
         KpiItem: {
@@ -992,6 +1729,27 @@ export interface components {
             unit?: string | null;
             /** Value */
             value: number | string | null;
+        };
+        /** LagPoint */
+        LagPoint: {
+            /**
+             * Lag Days
+             * @default 0
+             */
+            lag_days: number;
+            /**
+             * N
+             * @default 0
+             */
+            n: number;
+            /** Pearson P */
+            pearson_p?: number | null;
+            /** Pearson R */
+            pearson_r?: number | null;
+            /** Spearman P */
+            spearman_p?: number | null;
+            /** Spearman Rho */
+            spearman_rho?: number | null;
         };
         /** LogEntry */
         LogEntry: {
@@ -1014,6 +1772,15 @@ export interface components {
             items: components["schemas"]["LogEntry"][];
             /** Total */
             total: number;
+        };
+        /** ManeuverFlag */
+        ManeuverFlag: {
+            /** Day Utc */
+            day_utc: string;
+            /** Decay Rate Km Per Day */
+            decay_rate_km_per_day?: number | null;
+            /** Maneuver Da Km */
+            maneuver_da_km?: number | null;
         };
         /** MapLegendItem */
         MapLegendItem: {
@@ -1117,6 +1884,7 @@ export interface components {
             notes?: string | null;
             /** Satellites */
             satellites?: components["schemas"]["SatelliteOption"][];
+            screening_stats?: components["schemas"]["ScreeningStats"] | null;
             /** Selected Satellite Id */
             selected_satellite_id: string;
             /** Sources */
@@ -1178,6 +1946,37 @@ export interface components {
             status: "ok" | "degraded";
             /** Version */
             version: string;
+        };
+        /** PolarActivity */
+        PolarActivity: {
+            /** Aurora Forecast At Utc */
+            aurora_forecast_at_utc?: string | null;
+            /** Aurora Observed At Utc */
+            aurora_observed_at_utc?: string | null;
+            /** Drap Max Haf Mhz */
+            drap_max_haf_mhz?: number | null;
+            /** Drap North Polar Max Haf Mhz */
+            drap_north_polar_max_haf_mhz?: number | null;
+            /** Drap Proton Message */
+            drap_proton_message?: string | null;
+            /** Drap Recovery Time */
+            drap_recovery_time?: string | null;
+            /** Drap South Polar Max Haf Mhz */
+            drap_south_polar_max_haf_mhz?: number | null;
+            /** Drap Valid At Utc */
+            drap_valid_at_utc?: string | null;
+            /** Drap Xray Message */
+            drap_xray_message?: string | null;
+            /** North Equatorward Lat Deg */
+            north_equatorward_lat_deg?: number | null;
+            /** North Max Prob Pct */
+            north_max_prob_pct?: number | null;
+            /** Polar Ge10 Cell Pct */
+            polar_ge10_cell_pct?: number | null;
+            /** South Equatorward Lat Deg */
+            south_equatorward_lat_deg?: number | null;
+            /** South Max Prob Pct */
+            south_max_prob_pct?: number | null;
         };
         /** ProblemDetails */
         ProblemDetails: {
@@ -1271,6 +2070,18 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * RtnComponents
+         * @description 主星 RTN 系下的相对位置分量（主星 − 次星，km）。
+         */
+        RtnComponents: {
+            /** Cross Track Km */
+            cross_track_km: number;
+            /** In Track Km */
+            in_track_km: number;
+            /** Radial Km */
+            radial_km: number;
+        };
         /** Satellite */
         Satellite: {
             /** Id */
@@ -1287,8 +2098,12 @@ export interface components {
         };
         /** SatelliteOption */
         SatelliteOption: {
+            /** Epoch Age Days */
+            epoch_age_days?: number | null;
             /** Epoch Utc */
             epoch_utc?: string | null;
+            /** Gp Source */
+            gp_source?: string | null;
             /** Label */
             label: string;
             /** Name */
@@ -1306,6 +2121,114 @@ export interface components {
             role: "primary" | "decay_reference";
             /** Satellite Id */
             satellite_id: string;
+        };
+        /** ScaleDay */
+        ScaleDay: {
+            /** Day Utc */
+            day_utc: string;
+            /** G Scale */
+            g_scale?: number | null;
+            /**
+             * G Severity
+             * @default info
+             * @enum {string}
+             */
+            g_severity: "info" | "watch" | "warning" | "critical";
+            /** G Text */
+            g_text?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "observed" | "current" | "forecast";
+            /** R Major Prob Pct */
+            r_major_prob_pct?: number | null;
+            /** R Minor Prob Pct */
+            r_minor_prob_pct?: number | null;
+            /** R Scale */
+            r_scale?: number | null;
+            /**
+             * R Severity
+             * @default info
+             * @enum {string}
+             */
+            r_severity: "info" | "watch" | "warning" | "critical";
+            /** R Text */
+            r_text?: string | null;
+            /** S Prob Pct */
+            s_prob_pct?: number | null;
+            /** S Scale */
+            s_scale?: number | null;
+            /**
+             * S Severity
+             * @default info
+             * @enum {string}
+             */
+            s_severity: "info" | "watch" | "warning" | "critical";
+            /** S Text */
+            s_text?: string | null;
+        };
+        /** ScreeningStats */
+        ScreeningStats: {
+            /**
+             * Blue
+             * @default 0
+             */
+            blue: number;
+            /**
+             * Candidate Pairs
+             * @default 0
+             */
+            candidate_pairs: number;
+            /**
+             * Catalog Groups
+             * @default 0
+             */
+            catalog_groups: number;
+            /**
+             * Catalog Total
+             * @default 0
+             */
+            catalog_total: number;
+            /**
+             * Events Total
+             * @default 0
+             */
+            events_total: number;
+            /** Horizon Days */
+            horizon_days?: number | null;
+            /**
+             * Orange
+             * @default 0
+             */
+            orange: number;
+            /**
+             * Red
+             * @default 0
+             */
+            red: number;
+            /**
+             * Refine Calls
+             * @default 0
+             */
+            refine_calls: number;
+            /** Runtime Seconds */
+            runtime_seconds?: number | null;
+            /**
+             * Shell Debris Like
+             * @default 0
+             */
+            shell_debris_like: number;
+            /**
+             * Shell Kept
+             * @default 0
+             */
+            shell_kept: number;
+            /**
+             * Yellow
+             * @default 0
+             */
+            yellow: number;
         };
         /** SituationSummary */
         SituationSummary: {
@@ -1417,6 +2340,7 @@ export interface components {
             events?: components["schemas"]["SpaceWeatherEvent"][];
             /** Indices */
             indices?: components["schemas"]["SpaceWeatherIndex"][];
+            kp_chart?: components["schemas"]["ChartSpec"] | null;
             /** Sources */
             sources?: components["schemas"]["SourceRef"][];
             /**
@@ -1554,6 +2478,50 @@ export interface components {
             /** Wind Speed Ms */
             wind_speed_ms?: number | null;
         };
+        /** StormDailyTarget */
+        StormDailyTarget: {
+            /**
+             * N Quiet Days
+             * @default 0
+             */
+            n_quiet_days: number;
+            /**
+             * N Storm Days
+             * @default 0
+             */
+            n_storm_days: number;
+            /** Quiet Median Decay Km Per Day */
+            quiet_median_decay_km_per_day?: number | null;
+            /** Ratio To Quiet */
+            ratio_to_quiet?: number | null;
+            /** Storm Mean Decay Km Per Day */
+            storm_mean_decay_km_per_day?: number | null;
+        };
+        /** StormEventRef */
+        StormEventRef: {
+            /** End Utc */
+            end_utc: string;
+            /** Peak Kp */
+            peak_kp: number;
+            /** Scale */
+            scale: string;
+            /** Start Utc */
+            start_utc: string;
+        };
+        /** SuperposedPoint */
+        SuperposedPoint: {
+            /** Mean Decay Rate Km Per Day */
+            mean_decay_rate_km_per_day?: number | null;
+            /** Median Decay Rate Km Per Day */
+            median_decay_rate_km_per_day?: number | null;
+            /**
+             * N
+             * @default 0
+             */
+            n: number;
+            /** Offset Days */
+            offset_days: number;
+        };
         /** TargetRef */
         TargetRef: {
             /** Cospar Id */
@@ -1564,6 +2532,8 @@ export interface components {
             norad_id: number;
             /** Object Group */
             object_group?: string | null;
+            /** Object Type */
+            object_type?: string | null;
             /**
              * Role
              * @default secondary
@@ -1592,6 +2562,15 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** Vec3 */
+        Vec3: {
+            /** X Km */
+            x_km: number;
+            /** Y Km */
+            y_km: number;
+            /** Z Km */
+            z_km: number;
         };
         /** WeatherOverview */
         WeatherOverview: {
@@ -1653,10 +2632,50 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    advisories_api_v1_orbit_advisories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisoriesResponse"];
+                };
+            };
+        };
+    };
+    advisories_refresh_api_v1_orbit_advisories_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdvisoriesResponse"];
+                };
+            };
+        };
+    };
     conjunctions_api_v1_orbit_conjunctions_get: {
         parameters: {
             query?: {
-                /** @description 预测窗口天数：3 / 5 / 7 */
+                /** @description 预测窗口天数：1–14（缺省 7） */
                 window_days?: number | null;
                 /** @description 按主星 ID 过滤（可选） */
                 satellite_id?: string | null;
@@ -1723,6 +2742,8 @@ export interface operations {
             query?: {
                 /** @description 卫星 ID（NORAD 号字符串） */
                 satellite_id?: string | null;
+                /** @description 外推窗口天数：1–14（缺省 7） */
+                window_days?: number | null;
             };
             header?: never;
             path?: never;
@@ -1750,12 +2771,112 @@ export interface operations {
             };
         };
     };
+    decay_analysis_api_v1_orbit_decay_analysis_get: {
+        parameters: {
+            query?: {
+                /** @description 逐日衰减率曲线选中的卫星 ID（缺省首个 LEO 样本星） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecayAnalysisResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    globe_api_v1_orbit_globe_get: {
+        parameters: {
+            query?: {
+                /** @description 预测窗口天数：1–14（缺省 7） */
+                window_days?: number | null;
+                /** @description 主星 ID（NORAD 号字符串） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     overview_api_v1_orbit_overview_get: {
         parameters: {
             query?: {
-                /** @description 预测窗口天数：3 / 5 / 7 */
+                /** @description 预测窗口天数：1–14（缺省 7） */
                 window_days?: number | null;
                 /** @description 衰减曲线选中的卫星 ID（NORAD 号字符串） */
+                satellite_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbitOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_api_v1_orbit_refresh_post: {
+        parameters: {
+            query?: {
+                /** @description 预测窗口天数：1–14（缺省 7） */
+                window_days?: number | null;
+                /** @description 选中的卫星 ID（可选） */
                 satellite_id?: string | null;
             };
             header?: never;
@@ -2107,6 +3228,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformStatus"];
+                };
+            };
+        };
+    };
+    extreme_warnings_api_v1_weather_extreme_warnings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtremeWarningsResponse"];
+                };
+            };
+        };
+    };
+    extreme_warnings_refresh_api_v1_weather_extreme_warnings_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtremeWarningsResponse"];
                 };
             };
         };

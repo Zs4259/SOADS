@@ -7,6 +7,7 @@
 from app.core.module import Module
 
 from .router import router
+from .summary import build_summary_for_ctx
 
 MODULE = Module(
     id="schedule",
@@ -14,4 +15,5 @@ MODULE = Module(
     owner="B",
     version="0.1.0",
     router=router,
+    summary=build_summary_for_ctx,
 )

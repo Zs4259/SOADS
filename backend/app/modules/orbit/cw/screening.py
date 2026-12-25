@@ -21,15 +21,49 @@ from .util import iso_z, parse_utc
 LEVEL_LABELS = {"red": "严重", "orange": "警告", "yellow": "关注", "blue": "监测"}
 LEVEL_ORDER = {"red": 0, "orange": 1, "yellow": 2, "blue": 3}
 
+# 3D 态势/复盘需要的最小 OMM 字段集
+_OMM_CACHE_KEYS = (
+    "OBJECT_NAME", "OBJECT_ID", "OBJECT_TYPE", "EPOCH", "NORAD_CAT_ID", "MEAN_MOTION",
+    "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY",
+    "BSTAR", "MEAN_MOTION_DOT", "MEAN_MOTION_DDOT",
+)
 
-def classify(miss_km: float, levels: dict) -> str:
+
+def classify(miss_km: float, levels: dict, rel_speed_km_s: float | None = None,
+             speed_cfg: dict | None = None) -> str:
+    """按最小距离分级；可配置的高速接近规则把 监测级 升级为 关注级。"""
     if miss_km < float(levels["red"]):
-        return "red"
-    if miss_km < float(levels["orange"]):
-        return "orange"
-    if miss_km <= float(levels["yellow"]):
+        level = "red"
+    elif miss_km < float(levels["orange"]):
+        level = "orange"
+    elif miss_km <= float(levels["yellow"]):
+        level = "yellow"
+    else:
+        level = "blue"
+    if (level == "blue" and rel_speed_km_s is not None and speed_cfg
+            and speed_cfg.get("enabled", False)
+            and miss_km <= float(speed_cfg.get("max_miss_distance_km", 10.0))
+            and rel_speed_km_s >= float(speed_cfg.get("min_rel_speed_km_s", 10.0))):
         return "yellow"
-    return "blue"
+    return level
+
+
+def _rtn_components(r1, v1, drel) -> dict:
+    """相对位置（主星−次星）在主星 RTN 系（径向/沿迹/法向）的分量 km。"""
+    r1 = np.asarray(r1, float)
+    v1 = np.asarray(v1, float)
+    d = np.asarray(drel, float)
+    r_hat = r1 / np.linalg.norm(r1)
+    h = np.cross(r1, v1)
+    n_hat = h / np.linalg.norm(h)
+    t_hat = np.cross(n_hat, r_hat)
+    return {"radial": round(float(np.dot(d, r_hat)), 3),
+            "in_track": round(float(np.dot(d, t_hat)), 3),
+            "cross_track": round(float(np.dot(d, n_hat)), 3)}
+
+
+def _slim_omm(o: dict) -> dict:
+    return {k: o[k] for k in _OMM_CACHE_KEYS if k in o and o[k] is not None}
 
 
 def _pc_demo(r1, v1, r2, v2, age_p: float, age_s: float, pc_cfg: dict):
@@ -65,6 +99,8 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
     merge_min = float(sc.get("merge_window_minutes", 10.0))
     max_age = float(cat_cfg.get("max_epoch_age_days", 30.0))
     shell_margin = float(cat_cfg.get("shell_margin_km", 80.0))
+    stale_days = float(sc.get("epoch_stale_days", 7.0))
+    speed_cfg = sc.get("speed_escalation") or {}
 
     start = now.replace(second=0, microsecond=0)
     jd, fr = pg.make_grid(start, horizon_h, step)
@@ -97,8 +133,10 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
         primary_pred.append({
             "norad": int(o["NORAD_CAT_ID"]), "name": o.get("OBJECT_NAME"),
             "label": o.get("_label"), "object_id": o.get("OBJECT_ID"),
+            "gp_source": o.get("_gp_source"),
             "epoch_utc": iso_z(pg.parse_epoch(o["EPOCH"])),
             "epoch_age_days_now": round(age_now, 3),
+            "epoch_stale": bool(age_now > stale_days),
             "period_min": round(1440.0 / float(o["MEAN_MOTION"]), 2),
             "inclination_deg": round(float(o["INCLINATION"]), 3),
             "eccentricity": float(o["ECCENTRICITY"]),
@@ -144,6 +182,7 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
                 "relative_speed_kms": round(float(np.linalg.norm(np.asarray(v1) - np.asarray(v2))), 4),
             })
     primary_prediction = {"satellites": primary_pred, "mutual_approaches": mutual}
+    primary_omm_map = {str(int(o["NORAD_CAT_ID"])): _slim_omm(o) for o in primary_omms}
 
     # ---- catalog shell + epoch-age filter ----
     prim_norads = {int(o["NORAD_CAT_ID"]) for o in primary_omms}
@@ -180,8 +219,15 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
             s, ejd = pg.omm_to_satrec(o)
         except Exception:
             continue
-        secs.append({"omm": o, "sat": s, "epoch_jd": ejd, "norad": nid})
+        secs.append({"omm": o, "sat": s, "epoch_jd": ejd, "norad": nid,
+                     "age_now": age_now,
+                     "object_type": str(o.get("_object_type") or o.get("OBJECT_TYPE") or "PAYLOAD")})
     stats["shell_kept"] = len(secs)
+    type_counts: dict[str, int] = defaultdict(int)
+    for x in secs:
+        type_counts[x["object_type"]] += 1
+    stats["shell_kept_by_type"] = dict(type_counts)
+    stats["shell_debris_like"] = int(sum(v for k, v in type_counts.items() if k in ("DEBRIS", "ROCKET BODY")))
     n_s = len(secs)
 
     # ---- coarse search: 60 s grid, same-time distance filter ----
@@ -265,7 +311,9 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
             res = minimize_scalar(rel_d2, bounds=(x_lo, x_hi), method="bounded",
                                   options={"xatol": 1e-7, "maxiter": 80})
             refine_calls += 1
-            x_tca = float(res.x)
+            # TCA 对齐到整秒（输出契约 tca_utc 为整秒 UTC），并在该整秒重新计算距离/速度/分量，
+            # 保证「报告的最小距离/速度/RTN 与报告的 TCA 时刻」严格自洽（可用同一 SGP4 复现）。
+            x_tca = round(float(res.x) * 86400.0) / 86400.0
             if x_tca < edge or x_tca > horizon_days - edge:
                 continue
             ft = fr0 + x_tca
@@ -287,9 +335,11 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
             rel_speed = float(np.linalg.norm(v1 - v2))
             age_p = float((jd0 + fr0 + x_tca) - p_epochs[pi])
             age_s = float((jd0 + fr0 + x_tca) - secs[si]["epoch_jd"])
-            lv = classify(miss, levels)
+            lv = classify(miss, levels, rel_speed, speed_cfg)
+            fast_approach = bool(rel_speed >= float(speed_cfg.get("min_rel_speed_km_s", 10.0))) if speed_cfg else False
             po = primary_omms[pi]
             so = secs[si]["omm"]
+            obj_type = secs[si]["object_type"]
             pc_val, pc_basis = None, "not_computed"
             if pc_cfg.get("enabled", True):
                 pc_val = _pc_demo(r1, v1, r2, v2, age_p, age_s, pc_cfg)
@@ -298,21 +348,28 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
                 "primary": {"norad": int(po["NORAD_CAT_ID"]), "name": po.get("OBJECT_NAME"),
                             "label": po.get("_label")},
                 "secondary": {"norad": int(so["NORAD_CAT_ID"]), "name": so.get("OBJECT_NAME"),
-                              "object_id": so.get("OBJECT_ID"), "group": so.get("_group")},
+                              "object_id": so.get("OBJECT_ID"), "group": so.get("_group"),
+                              "object_type": obj_type},
                 "tca_utc": iso_z(start + timedelta(days=x_tca)),
                 "tca_in_hours": round(x_tca * 24.0, 3),
                 "miss_distance_km": round(miss, 4),
                 "relative_speed_kms": round(rel_speed, 4),
                 "relative_position_teme_km": [round(float(z), 3) for z in drel],
+                "components_rtn_km": _rtn_components(r1, v1, drel),
                 "primary_altitude_km": round(float(np.linalg.norm(r1) - pg.RE), 2),
                 "secondary_altitude_km": round(float(np.linalg.norm(r2) - pg.RE), 2),
                 "primary_epoch_age_days": round(age_p, 3),
                 "secondary_epoch_age_days": round(age_s, 3),
+                "primary_epoch_stale": bool(age_p > stale_days),
+                "secondary_epoch_stale": bool(age_s > stale_days or secs[si]["age_now"] > stale_days),
+                "fast_approach": fast_approach,
                 "threshold_km": threshold,
                 "level": lv,
                 "level_label": LEVEL_LABELS[lv],
                 "pc_demo_foster_2d": pc_val,
                 "pc_basis": pc_basis,
+                "primary_position_teme_km": [round(float(z), 2) for z in r1],
+                "_secondary_omm": _slim_omm(so),
             }
             events.append(ev)
     stats["refine_calls"] = refine_calls
@@ -346,9 +403,12 @@ def run(cfg: dict, primary_omms: list[dict], catalog: list[dict],
                    "horizon_days": horizon_days, "step_seconds": step,
                    "threshold_km": threshold, "watch_radius_km": watch_r,
                    "merge_window_minutes": merge_min,
+                   "epoch_stale_days": stale_days,
+                   "speed_escalation": speed_cfg,
                    "levels_km": levels},
         "primary_satellites": [{"norad": int(o["NORAD_CAT_ID"]), "name": o.get("OBJECT_NAME"),
                                 "label": o.get("_label")} for o in primary_omms],
+        "primary_omm": primary_omm_map,
         "primary_prediction": primary_prediction,
         "catalog": {"groups": cat_cfg.get("groups", []), "statuses": catalog_status or [],
                     "stats": stats},

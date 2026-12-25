@@ -135,3 +135,48 @@ class RadarFrames(BaseModel):
     max_zoom: int = 8
     attribution: str = "雷达 © RainViewer · 底图 © Esri"
     note: str | None = None
+
+
+class ExtremeRegion(BaseModel):
+    key: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    station_id: str | None = None
+    match_count: int = Field(default=0, ge=0)
+
+
+class ExtremeWeatherWarning(BaseModel):
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    alert_type: str = Field(min_length=1)
+    color: str = Field(min_length=1, description="预警颜色：红色/橙色/黄色/蓝色")
+    severity: Severity
+    issued_at_utc: UtcDateTime
+    issued_local: str | None = None
+    issuer: str | None = None
+    region: str | None = None
+    matched_region_key: str = Field(min_length=1)
+    matched_region_name: str = Field(min_length=1)
+    station_id: str | None = None
+    source_name: str = Field(min_length=1)
+    source_url: str | None = None
+
+
+class ExtremeWarningsResponse(BaseModel):
+    generated_at_utc: UtcDateTime
+    as_of_utc: UtcDateTime
+    demo_mode: bool
+    stale: bool = False
+    degraded: bool = False
+    items: list[ExtremeWeatherWarning] = Field(default_factory=list)
+    total: int = Field(default=0, ge=0)
+    source_total: int = Field(default=0, ge=0)
+    excluded_count: int = Field(default=0, ge=0)
+    critical_count: int = Field(default=0, ge=0)
+    warning_count: int = Field(default=0, ge=0)
+    watch_count: int = Field(default=0, ge=0)
+    info_count: int = Field(default=0, ge=0)
+    kpis: list[KpiItem] = Field(default_factory=list, max_length=6)
+    regions: list[ExtremeRegion] = Field(default_factory=list)
+    types: list[str] = Field(default_factory=list)
+    sources: list[SourceRef] = Field(default_factory=list)
+    notes: str | None = None

@@ -36,3 +36,34 @@ weather:
     min_zoom: 3
     max_zoom: 8
     tile_cache_size: 256
+  extreme_warnings:
+    enabled: true
+    source_name: "中央气象台 NMC"
+    api_url: "http://www.nmc.cn/rest/findAlarm"
+    public_base_url: "http://www.nmc.cn"
+    page_size: 1000
+    max_pages: 3
+    cache_ttl_s: 600
+    stale_after_s: 3600
+    timeout_s: 15.0
+    # 只显示这些关注地区（与地面站对应；可增删 aliases）
+    regions:
+      - key: kashgar
+        name: "喀什"
+        station_id: "ST-KSH"
+        aliases: [喀什地区, 喀什市, 疏附县, 疏勒县, 英吉沙县, 泽普县, 莎车县, 叶城县, 麦盖提县, 岳普湖县, 伽师县, 巴楚县, 塔什库尔干, 图木舒克]
+      - key: jiamusi
+        name: "佳木斯"
+        station_id: "ST-JMS"
+        aliases: [佳木斯市, 桦南县, 桦川县, 汤原县, 同江市, 富锦市, 抚远市]
+      - key: hainan
+        name: "海南"
+        station_id: "ST-HN"
+        aliases: [海南省, 海口市, 三亚市, 三沙市, 儋州市, 五指山市, 琼海市, 文昌市, 万宁市, 东方市, 定安县, 屯昌县, 澄迈县, 临高县, 白沙, 昌江, 乐东, 陵水, 保亭, 琼中]
+      - key: shanghai
+        name: "海事/上海"
+        station_id: "ST-HS"
+        aliases: [上海市, 上海]
+    # 极端天气类型白名单（不在列表内的预警不显示）
+    # 仅保留强对流/强风/台风/暴雨暴雪等极端天气；雷电、寒潮、低温、道路结冰、大雾、高温、干旱等不显示
+    types: [暴雨, 暴雪, 台风, 雷雨大风, 大风, 海上大风, 海区大风, 强季风, 冰雹, 沙尘暴]

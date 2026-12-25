@@ -52,6 +52,6 @@
 ## 已知限制
 
 - 模块 B 使用自己的响应/错误格式，没有改造为底座 `ProblemDetails`；其接口不参与底座 `openapi.json`（子应用挂载，不进入底座 schema）。
-- 模块 B 不提供底座摘要/告警提供者，因此首页概览与告警中心不含 schedule 摘要。
+- 底座侧接入层 `backend/app/modules/schedule/summary.py` 只读 `backend/var/schedule/` 运行时数据（`planning.json` / `resources.json`），提供 `SituationSummary` 摘要与产物 `var/artifacts/schedule/schedule_state.json`（卫星/任务/站点/天线计数与任务窗口）及 `schedule_resources.json`（按站分组的站址坐标、天线清单、频段/启用状态与 Ka 频率/极化/余量默认参数，每份 data ≤2048 字符），供首页概览、AI 简报与问答使用；运行时数据首次启动从 `bmodule/data` 播种；不修改 `bmodule/`、不触发调度求解。模块不提供告警提供者，告警中心暂无 schedule 告警。
 - 业务时间沿用模块 B 原有 UTC 处理，不跟随底座演示时钟。
 - 时间与版本以 `bmodule/` 内模块 B 的既有实现为准，本次接入不改业务算法。

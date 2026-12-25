@@ -100,7 +100,9 @@ class SpaceWeatherNow(BaseModel):
     xray_flux_wm2: float | None = None
     xray_class: str | None = None
     solar_wind_speed_kms: float | None = None
+    solar_wind_density_pcm3: float | None = None
     bz_nt: float | None = None
+    imf_bt_nt: float | None = None
     alerts: list[SpaceWeatherAlert] = Field(default_factory=list)
     source: SourceInfo
     warnings: list[str] = Field(default_factory=list)

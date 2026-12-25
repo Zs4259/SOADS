@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { QueryLike } from "@/platform/ui";
-import type { ConjunctionDetail, ConjunctionEvent, SpaceWeatherPanel as Panel } from "../api";
+import type {
+  ConjunctionDetail,
+  ConjunctionEvent,
+  GlobeResponse,
+  SpaceWeatherPanel as Panel,
+} from "../api";
 import { SpaceWeatherPanel } from "../components/SpaceWeatherPanel";
 import { ConjunctionTable } from "../components/ConjunctionTable";
 import { EventDrawer } from "../components/EventDrawer";
+import { Globe3D } from "../components/Globe3D";
 import moduleDef from "../index";
+import { PRESETS, isDebrisLike, objectTypeLabel, windowDaysFromContext } from "../utils";
 
 const EVENT: ConjunctionEvent = {
   event_id: "CJ-TEST-001",
@@ -15,6 +22,7 @@ const EVENT: ConjunctionEvent = {
     norad_id: 59705,
     cospar_id: "24087A",
     object_group: null,
+    object_type: "PAYLOAD",
     role: "primary",
     satellite_id: "59705",
   },
@@ -22,13 +30,20 @@ const EVENT: ConjunctionEvent = {
     name: "GPS BIII-7 (PRN 01)",
     norad_id: 62339,
     cospar_id: "2024-242A",
-    object_group: "gnss",
+    object_group: "space-track",
+    object_type: "DEBRIS",
     role: "secondary",
     satellite_id: null,
   },
   tca_utc: "2026-12-23T03:03:05Z",
   miss_distance_km: 24.8208,
   relative_speed_km_s: 6.215,
+  components_rtn_km: { radial_km: 1.234, in_track_km: 2.345, cross_track_km: 3.456 },
+  primary_epoch_age_days: 0.5,
+  secondary_epoch_age_days: 1.2,
+  primary_epoch_stale: false,
+  secondary_epoch_stale: false,
+  fast_approach: false,
   level: "blue",
   severity: "info",
   filter_stage: "高度壳层过滤+60s网格粗筛+TCA bounded精筛",
@@ -96,6 +111,36 @@ const DETAIL = {
   disclaimer: "基于公开 TLE/SGP4 的接近事件初筛。",
 } as unknown as ConjunctionDetail;
 
+const GLOBE = {
+  generated_at_utc: "2026-12-21T01:00:00Z",
+  as_of_utc: "2026-12-21T01:00:00Z",
+  window: { start_utc: "2026-12-21T01:00:00Z", end_utc: "2026-12-28T01:00:00Z" },
+  demo_mode: true,
+  stale: false,
+  earth_radius_km: 6378.137,
+  frame: "TEME",
+  earth_gmst_rad: 1.2,
+  primary: {
+    id: "primary-59705",
+    role: "primary",
+    name: "ZHIHUI TIANWANG-1 01A",
+    norad_id: 59705,
+    object_type: "PAYLOAD",
+    severity: "info",
+    position_teme: { x_km: 26560, y_km: 0, z_km: 0 },
+    lat_deg: 0,
+    lon_deg: 0,
+    alt_km: 20182,
+    track_teme: [
+      { x_km: 26560, y_km: 0, z_km: 0 },
+      { x_km: 0, y_km: 26560, z_km: 0 },
+    ],
+  },
+  secondaries: [],
+  events: [],
+  notes: "示例数据",
+} as unknown as GlobeResponse;
+
 function pendingQuery<T>(data: T): QueryLike<T> {
   return {
     isPending: false,
@@ -108,12 +153,24 @@ function pendingQuery<T>(data: T): QueryLike<T> {
 }
 
 describe("orbit module", () => {
-  it("模块清单 id/order/route 符合底座约定", () => {
+  it("模块清单 id/order/route 符合底座约定（多页）", () => {
     expect(moduleDef.id).toBe("orbit");
     expect(moduleDef.title).toBe("轨道预警");
     expect(moduleDef.owner).toBe("C");
     expect(moduleDef.order).toBe(30);
-    expect(moduleDef.routes[0].path).toBe("");
+    expect(moduleDef.routes.map((r) => r.path)).toEqual(["", "conjunctions", "globe", "advisories"]);
+  });
+
+  it("窗口天数与目标类型工具函数", () => {
+    expect(windowDaysFromContext(undefined, undefined)).toBe(7);
+    expect(windowDaysFromContext("2026-12-21T00:00:00Z", "2026-12-22T00:00:00Z")).toBe(1);
+    expect(windowDaysFromContext("2026-12-21T00:00:00Z", "2026-12-25T00:00:00Z")).toBe(4);
+    expect(windowDaysFromContext("2026-12-10T00:00:00Z", "2026-12-31T00:00:00Z")).toBe(14);
+    expect(PRESETS.map((p) => p.label)).toEqual(["1d", "3d", "5d", "7d", "14d"]);
+    expect(objectTypeLabel("DEBRIS")).toBe("残骸");
+    expect(objectTypeLabel("ROCKET BODY")).toBe("火箭残骸");
+    expect(isDebrisLike("DEBRIS")).toBe(true);
+    expect(isDebrisLike("PAYLOAD")).toBe(false);
   });
 
   it("SpaceWeatherPanel 渲染指数、单位、四级徽标与空值 —", () => {
@@ -127,11 +184,12 @@ describe("orbit module", () => {
     expect(screen.getByText("耀斑")).toBeInTheDocument();
   });
 
-  it("ConjunctionTable 渲染行并在点击时回传 event_id", () => {
+  it("ConjunctionTable 渲染行（含残骸类型）并在点击时回传 event_id", () => {
     const onSelect = vi.fn();
     render(<ConjunctionTable events={[EVENT]} onSelect={onSelect} />);
     expect(screen.getByText(/ZHIHUI TIANWANG-1 01A/)).toBeInTheDocument();
     expect(screen.getByText(/GPS BIII-7/)).toBeInTheDocument();
+    expect(screen.getByText("残骸")).toBeInTheDocument();
     expect(screen.getByText("24.821")).toBeInTheDocument();
     expect(screen.getByText("6.215")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
@@ -139,7 +197,7 @@ describe("orbit module", () => {
     expect(onSelect).toHaveBeenCalledWith("CJ-TEST-001");
   });
 
-  it("EventDrawer 展示 TCA、双目标、距离、速度、筛选阶段、来源、Pc 免责声明与简报", () => {
+  it("EventDrawer 展示 TCA、双目标、RTN 分量、来源、Pc 免责声明与简报", () => {
     render(<EventDrawer eventId="CJ-TEST-001" query={pendingQuery(DETAIL)} onClose={vi.fn()} />);
     expect(screen.getByText("事件详情 · CJ-TEST-001")).toBeInTheDocument();
     expect(screen.getByText(/高度壳层过滤/)).toBeInTheDocument();
@@ -148,5 +206,13 @@ describe("orbit module", () => {
     expect(screen.getByText(/NASA CARA Foster 2D/)).toBeInTheDocument();
     expect(screen.getByText("接近事件简报（示例数据）")).toBeInTheDocument();
     expect(screen.getByText(/3.38e-8/)).toBeInTheDocument();
+    expect(screen.getByText(/径向 1\.234 km · 沿迹 2\.345 km · 法向 3\.456 km/)).toBeInTheDocument();
+    expect(screen.getByText("残骸")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /下载 \.md/ })).toBeInTheDocument();
+  });
+
+  it("Globe3D 在无 WebGL 环境显示降级提示而不崩溃", async () => {
+    render(<Globe3D data={GLOBE} />);
+    expect(await screen.findByText(/不支持 WebGL/)).toBeInTheDocument();
   });
 });

@@ -54,6 +54,8 @@ def parse_gfz(text: str) -> list[dict]:
         rows.append({
             "date": f"{y:04d}-{m:02d}-{d:02d}", "kp_max": round(max(kv), 3) if kv else None,
             "kp_mean": round(sum(kv) / len(kv), 3) if kv else None,
+            "kp_3h": [round(k, 3) if k >= 0 else None for k in kp],
+            "ap_3h": [a if a >= 0 else None for a in ap],
             "ap_max": max([a for a in ap if a >= 0], default=None),
             "Ap": ap_daily if ap_daily >= 0 else None, "SN": sn if sn >= 0 else None,
             "f107_obs": f107obs if f107obs > 0 else None,
@@ -261,7 +263,8 @@ def run(cfg: dict, cache_dir, base_url: str, now: datetime,
         d = gcur["data"]
         for k in ("observed_at", "kp", "kp_observed_at", "dst_nt", "dst_observed_at",
                   "proton_flux_gt10mev_pfu", "proton_flux_gt100mev_pfu", "electron_flux_gt2mev_pfu",
-                  "xray_flux_wm2", "xray_class", "solar_wind_speed_kms", "bz_nt"):
+                  "xray_flux_wm2", "xray_class", "solar_wind_speed_kms",
+                  "solar_wind_density_pcm3", "bz_nt", "imf_bt_nt"):
             if k in d:
                 current[k] = d[k]
         current["alerts"] = dedupe_alerts(d.get("alerts") or gw["events"] or [])

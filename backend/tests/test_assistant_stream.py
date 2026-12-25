@@ -190,11 +190,11 @@ def test_chat_stream_api_deltas_and_done(tmp_path, monkeypatch):
     assert payload["stream"] is True
     assert payload["temperature"] == 0.3
     assert payload["think"] is False
-    assert payload["max_tokens"] == 800
+    assert payload["max_tokens"] == 360
     system_msg = payload["messages"][0]["content"]
     assert "雨衰余量、G/T、EIRP、可用度、过顶" in system_msg
-    assert "回答格式示例" in system_msg
     user_msg = payload["messages"][1]["content"]
+    assert "回答格式示例" in user_msg
     assert "<context>" in user_msg
     assert "气象态势" in user_msg
     assert "轨道预警" not in user_msg
@@ -268,7 +268,7 @@ def test_brief_stream_hybrid(tmp_path, monkeypatch):
     call = [c for c in calls if "url" in c][0]
     payload = call["json"]
     assert payload["temperature"] == 0.2
-    assert payload["max_tokens"] == 600
+    assert payload["max_tokens"] == 420
     assert payload["stream"] is True
     assert "【重点分析】" in payload["messages"][0]["content"]
     user_msg = payload["messages"][1]["content"]
@@ -325,7 +325,7 @@ def test_build_context_module_filter_and_artifact_data(tmp_path):
             "title": "大表",
             "as_of_utc": T0,
             "summary": "不应进入上下文的大表",
-            "data": {"rows": ["x" * 2000]},
+            "data": {"rows": ["x" * 4000]},
         },
     )
     summary = SituationSummary(
@@ -387,7 +387,7 @@ def test_build_context_module_filter_and_artifact_data(tmp_path):
     assert "轨道告警" not in context
     assert "forecast_max_rain_fade_db" in context
     assert "big_table" in context  # 索引有标题摘要
-    assert "x" * 200 not in context  # 大表 data 不进入上下文
+    assert "x" * 200 not in context  # 大表 data（> 2048 字符）不进入上下文
 
     # 默认保持旧行为：不含产物 data
     default_context, _ = build_context(snapshot, store)

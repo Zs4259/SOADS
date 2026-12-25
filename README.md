@@ -99,7 +99,7 @@ FastAPI 托管 `frontend/dist`：`/api/*` 走接口，其余路径回退 `index.
 | 平台配置 | `config/platform.yaml`（模块开关、刷新周期、演示模式默认值、功能开关） | 是 |
 | 模块配置 | `config/modules/<id>.yaml`（阈值、默认窗口） | 是 |
 | 主数据 | `config/catalog/{stations,antennas,satellites}.yaml`（4 站 KSH/HS/JMS/HN / 17 天线 / 9 星） | 是 |
-| 环境变量 / 密钥 | 仓库根 `.env`（从 `.env.example` 复制；`LLM_*`、`SATOPS_*`、上游地址） | 否 |
+| 环境变量 / 密钥 | 仓库根 `.env`（从 `.env.example` 复制；`LLM_*`、`SATOPS_*`、上游地址、`SPACETRACK_USER/PASSWORD`） | 否 |
 | 运行时数据 | `backend/var/`（`artifacts/<id>/*.json`、`briefs/`） | 否 |
 
 优先级：**环境变量 > `platform.yaml` > 代码默认值**。`GET /api/v1/platform/config` 只输出白名单字段，密钥永不出现。
@@ -120,7 +120,7 @@ SOADS/
 │  │  └─ modules/           业务模块：weather、orbit（C：轨道预警）、schedule（B）
 │  │      ├─ weather/       MODULE + router + service + summary + alerts + schemas + fixtures/
 │  │      ├─ orbit/         MODULE + router + service + summary + alerts + schemas + cw/ 算法包 + fixtures/
-│  │      └─ schedule/      MODULE + router + B 模块调度中心
+│  │      └─ schedule/      MODULE + router + summary（只读摘要/产物）+ B 模块调度中心
 │  ├─ tests/               底座与示例模块测试（注册器、时间、摘要/告警聚合、产物安全、简报、FAQ…）
 │  └─ var/                  运行期产物（gitignore）
 ├─ frontend/
@@ -158,15 +158,16 @@ SOADS/
 | POST | `/api/v1/platform/assistant/chat` | LLM 上下文问答（P1；未配置返回 503 `LLM_NOT_CONFIGURED`） |
 | POST | `/api/v1/platform/assistant/chat/stream` | 同上，SSE 流式（status/delta/done/error） |
 | POST | `/api/v1/platform/assistant/brief/stream` | 中文态势简报 SSE 流式（模板段 + AI 两段短文；未配置为规则版） |
+| GET | `/api/v1/orbit/advisories` | 模块C 空间天气预警播报（NOAA SWPC 警报/预警/关注、NASA DONKI 事件、R/S/G 等级、D-RAP 极区吸收、OVATION 极光、Kp 3 天预报）；独立页 `/m/orbit/advisories` |
 
 错误统一为 `application/problem+json`：`{code,title,status,detail,trace_id,retryable,field_errors}`；每个响应带 `X-Request-ID`。
 
 ## AI 助手（规则版简报 + 本地 Ollama 流式问答）
 
-- **模型固定本地**：Ollama + Qwen3-4B Instruct（`qwen3:4b-instruct`，Qwen3-4B-Instruct-2507 Q4_K_M，非思考模式；OpenAI 兼容 `http://127.0.0.1:11434/v1`），不调云端 API、不引入 openai SDK（httpx 直连）；`.env` 默认已给出 `LLM_BASE_URL` / `LLM_API_KEY=ollama` / `LLM_MODEL=qwen3:4b-instruct` / `LLM_TIMEOUT_S=120`（移除 `LLM_*` 即回到纯规则版）。不要用带思考的 `qwen3:4b` 标签：本机 CPU 实测单问 90s+ 且 `max_tokens=800` 会被思考耗尽；服务端 `OLLAMA_CONTEXT_LENGTH=8192`（已通过用户环境变量设置）。
+- **模型固定本地**：Ollama + Qwen3-4B Instruct（`qwen3:4b-instruct`，Qwen3-4B-Instruct-2507 Q4_K_M，非思考模式；OpenAI 兼容 `http://127.0.0.1:11434/v1`），不调云端 API、不引入 openai SDK（httpx 直连）；`.env` 默认已给出 `LLM_BASE_URL` / `LLM_API_KEY=ollama` / `LLM_MODEL=qwen3:4b-instruct` / `LLM_TIMEOUT_S=180`（移除 `LLM_*` 即回到纯规则版）。不要用带思考的 `qwen3:4b` 标签：本机 CPU 实测单问 90s+ 且 `max_tokens=800` 会被思考耗尽；服务端 `OLLAMA_CONTEXT_LENGTH=8192`（已通过用户环境变量设置）。
 - **规则版简报**：固定四段结构（总体态势 / 关键风险 / 建议动作 / 数据说明），只使用快照中已有事实与数字，不调用 LLM；演示模式标题标注"（示例数据）"。
-- **模板 + AI 简报（hybrid）**：`POST /assistant/brief/stream` 先推送规则骨架，LLM 只写【重点分析】【处置建议】两段（每段 ≤150 字，`temperature=0.2`、`max_tokens=600`）；未配置 LLM 或调用失败自动回退规则版；前端导出 `.md`。
-- **流式问答（SSE）**：`POST /assistant/chat/stream` 依次推送 status/delta/done/error；规则优先意图路由（weather/orbit/schedule，未命中用全部模块）裁剪上下文；上下文 = 各模块摘要 + 有效告警 ≤20 条 + 产物索引 + 小体量产物 data（≤1600 字符/产物：weather `station_risk` 含 4 站实况/24h 峰值与未来 24h Ka 雨衰峰值、orbit `orbit_snapshot`），总量 12000 字符截断；请求带 `think:false` 并剥离 Qwen3 `<think>` 块；只读护栏与引用依据提示词保留。
+- **模板 + AI 简报（hybrid）**：`POST /assistant/brief/stream` 先推送规则骨架，LLM 只写【重点分析】【处置建议】两段（每段 ≤150 字，`temperature=0.2`、`max_tokens=420`）；未配置 LLM 或调用失败自动回退规则版；前端导出 `.md`。
+- **流式问答（SSE）**：`POST /assistant/chat/stream` 依次推送 status/delta/done/error；规则优先意图路由（weather/orbit/schedule，支持多模块与平台级问题用全部模块）按问题挑选上下文；上下文 = 各模块摘要 + 有效告警 ≤20 条（含 metrics）+ 产物索引 + 按关键词挑选的小体量产物 data（≤2048 字符/产物：weather `station_risk`；orbit `orbit_snapshot` / `orbit_conjunctions`（接近事件、残骸类型、RTN）/ `orbit_decay_analysis`（逐日衰减率、相关性/滞后、2026-01 与 2024-05 磁暴倍数）；schedule `schedule_state` / `schedule_resources`（按站天线清单、Ka 频率/极化/余量）），总量 16000 字符；系统提示注入 SOADS 项目知识（页面/模块/数据源/术语/只读口径），few-shot 放用户消息以复用 Ollama 前缀缓存；答案 ≤240 字（`max_tokens=280`）；请求带 `think:false` 并剥离 Qwen3 `<think>` 块；只读护栏与引用依据提示词保留。
 - 未配置 LLM 时助手入口保留，输入框禁用并提示"未配置大模型，可使用规则版简报"；超时 / 429 / 5xx 映射为 504 / 502 ProblemDetails（`retryable=true`）。
 
 ## 接入新业务模块（B/C）
@@ -188,13 +189,13 @@ SOADS/
 - 后端：配置/主数据/平台时钟（演示时钟）、错误 ProblemDetails、request_id 日志（内存环形缓冲 + `/api/v1/platform/logs`）、模块注册器（自动发现、隔离、`STRICT_MODULES`、3 s 超时）、摘要/告警聚合、产物存储（路径白名单 + 原子写入）、平台接口（含 `/logs`、`/endpoints`）、规则版简报 + 本地 Ollama 流式问答/混合简报。
 - 前端：应用壳（可折叠侧边栏、顶栏 UTC 时钟/刷新/告警徽标/演示标签/AI 入口）、模块自动发现、模块级 Suspense + ErrorBoundary、统一 API 客户端与 hooks、约 18 个共享组件、三个标准图表组件（TimeSeriesChart 单 Y 轴 / GanttChart CSS 时间轴 / MapPanel 离线 ECharts geo）、首页、告警中心、平台状态页、接口与日志页 `/system`（OpenAPI 接口清单 + 运行日志）、AI 助手抽屉、404。
 - `weather` 气象态势模块（A，真实数据版本）：`/api/v1/weather/{overview,series,radar/frames,radar/tiles/…,radar/basemap/…}`。站点主数据更新为 KSH 喀什 / HS 海事 / JMS 佳木斯 / HN 海南（2 Ka + S，S 面 KSH 3、其余 2）；上游数据由后端**进程内直连**（`app/core/env_data.py` + `app/vendor/envsvc`，复用原 ENV Gateway 适配器，不再依赖 8101 服务）：实况=彩云（需 `CAIYUN_TOKEN`，缺省回退 Open-Meteo）+ Open-Meteo 补阵风/0°C 层，24h 预报=Open-Meteo，短临 Ka 雨衰=进程内 ITU-R P.838/P.618（30 GHz，最长 6h），雷达/底图=RainViewer 帧/瓦片 + Esri 深色底图（后端代理，演示模式不加载）。`/m/weather` 页面：KPI、站点与雷达地图（拖动/缩放/帧播放/点击选站）、当前告警、站点实况与 24h 峰值表、降雨率/阵风/Ka 雨衰趋势。
-- `orbit` 轨道预警模块（C）：`/api/v1/orbit/{overview,decay,conjunctions,conjunctions/{event_id}}`、摘要与交会告警（蓝→info / 黄→watch / 橙→warning / 红→critical）、产物 `orbit_snapshot`、`/m/orbit` 页面（KPI + 空间天气卡片 + 高度衰减曲线 + 接近事件表 + 事件抽屉/简报，URL 写回 `satellite_id`、时间窗、`event_id`）。算法包 `orbit/cw/`（SGP4 外推、壳层粗筛→TCA 精筛、NASA CARA Foster 2D Pc 演示、历史 TLE 衰减分析）；演示模式读确定性 fixture，真实模式经 httpx/curl 调上游并缓存到 `backend/var/orbit/`。新增依赖 `numpy`、`scipy`、`sgp4`。
-- 测试：后端 134 项（注册器、时间、摘要/告警聚合、产物安全、配置脱敏、简报/上下文/LLM 假上游、SSE 流式/混合简报/意图路由/think 剥离、平台 API、SPA 回退、模块约定、脚本、orbit 核心与接口、weather 真实模式 mock 上游与雷达代理）；前端 40 项（time/format、模块发现、QueryState、ApiError、moduleLink、SSE 解析、orbit 页面、weather 雷达地图与过期帧刷新、接口与日志页）。
+- `orbit` 轨道预警模块（C）：`/api/v1/orbit/{overview,decay,decay/analysis,conjunctions,conjunctions/{event_id},globe,advisories,refresh,advisories/refresh}`、摘要与交会告警 + 官方空间天气通报告警（只取 NOAA SWPC 原发警报/预警/关注，不用观测指数自行派生）、产物 `orbit_snapshot`、多页面 `/m/orbit`（总览 / 交会预警 / 3D 态势 / 预警播报；URL 写回 `satellite_id`、时间窗、`event_id`；总览与预警播报支持强制刷新键）。算法包 `orbit/cw/`（SGP4 外推、Space-Track 高度包络编目含残骸/火箭体、壳层粗筛→TCA 整秒自洽精筛、NASA CARA Foster 2D Pc 演示、历史 TLE 衰减分析）；3D 使用 ORBITAL 地球纹理与 TEME 惯性系闭合轨道；预警播报接入 NOAA SWPC 与 NASA DONKI 新免 key API；演示模式读确定性 fixture，真实模式经 httpx/curl 调上游并缓存到 `backend/var/orbit/`。新增依赖 `numpy`、`scipy`、`sgp4`。
+- 测试：后端 150 项（注册器、时间、摘要/告警聚合、产物安全、配置脱敏、简报/上下文/LLM 假上游、SSE 流式/混合简报/意图路由/think 剥离、schedule 摘要与产物、Space-Track GP 适配/回退、平台 API、SPA 回退、模块约定、脚本、orbit 核心与接口、weather 真实模式 mock 上游与雷达代理）；前端 44 项（time/format、模块发现、QueryState、ApiError、moduleLink、SSE 解析、orbit 页面、weather 雷达地图与过期帧刷新、接口与日志页）。
 
 **未做 / P1 可裁剪项**
 
 - 本地模型 AI：流式问答、模板+AI 简报、意图路由、站级上下文适配已实现并带 fake LLM 测试；平台状态页（P1）已实现。
 - Docker 单容器构建、简报另存 `backend/var/briefs/` 未做（P1 可裁剪项）。
 - `schedule`（B）、`weather`（A）、`orbit`（C）均已接入，`modules.enabled` 已预置三者 ID。
-- `weather`/`orbit` 真实数据由后端直连上游（彩云/和风/Open-Meteo/NOAA SWPC/GFZ/NASA DONKI/CelesTrak/Bill-Gray/RainViewer/Esri），**不需要 8101 服务**；密钥放仓库根 `.env`（`CAIYUN_TOKEN`、`QWEATHER_KEY`、`QWEATHER_HOST`、`DONKI_API_KEY`，从 `.env.example` 复制；不填时彩云/和风/DONKI 自动跳过）。预报最长 24h、Ka 雨衰最长 6h；上游不可达时无缓存返回 502，有旧结果则降级显示并标记陈旧；`orbit` 结果过期时后台刷新、不阻塞页面。
+- `weather`/`orbit` 真实数据由后端直连上游（彩云/和风/Open-Meteo/NOAA SWPC/GFZ/NASA DONKI/CelesTrak/Bill-Gray/RainViewer/Esri），**不需要 8101 服务**；密钥放仓库根 `.env`（`CAIYUN_TOKEN`、`QWEATHER_KEY`、`QWEATHER_HOST`、`DONKI_API_KEY`，以及可选的 `SPACETRACK_USER`、`SPACETRACK_PASSWORD`，从 `.env.example` 复制；不填时对应上游自动跳过/回退 CelesTrak）。配置 Space-Track 后 `orbit` 主星/衰减样本星 GP 与历史 `gp_history` 优先走 Space-Track（失败回退 CelesTrak/本地 TLE），编目 = CelesTrak 19 群组 + Space-Track MEO 壳层（含残骸/火箭体）；天气趋势与 Ka 雨衰支持 24~72h（可选天线/仰角）；上游不可达时无缓存返回 502，有旧结果则降级显示并标记陈旧；`orbit` 结果过期时后台刷新、不阻塞页面。
 - 世界底图经 Vite `?raw` 内联后运行时 `JSON.parse` 并注册 ECharts geo，构建产物提示单 chunk > 500 kB（原型可接受，后续可按需拆包）。

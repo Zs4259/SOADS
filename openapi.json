@@ -1,6 +1,362 @@
 {
   "components": {
     "schemas": {
+      "AdvisoriesResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "forecast_issued_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Issued At Utc"
+          },
+          "forecast_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forecast Text"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdvisoryItem"
+            },
+            "maxItems": 120,
+            "title": "Items",
+            "type": "array"
+          },
+          "kp_forecast": {
+            "items": {
+              "$ref": "#/components/schemas/KpForecastPoint"
+            },
+            "maxItems": 120,
+            "title": "Kp Forecast",
+            "type": "array"
+          },
+          "kp_forecast_chart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChartSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "polar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolarActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scales": {
+            "items": {
+              "$ref": "#/components/schemas/ScaleDay"
+            },
+            "title": "Scales",
+            "type": "array"
+          },
+          "source_statuses": {
+            "items": {
+              "$ref": "#/components/schemas/AdvisorySourceStatus"
+            },
+            "title": "Source Statuses",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "demo_mode"
+        ],
+        "title": "AdvisoriesResponse",
+        "type": "object"
+      },
+      "AdvisoryItem": {
+        "properties": {
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "category": {
+            "enum": [
+              "geomagnetic",
+              "radiation",
+              "radio_blackout",
+              "radiation_belt",
+              "polar",
+              "solar_flare",
+              "solar_radio",
+              "cme",
+              "high_speed_stream",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "category_label": {
+            "minLength": 1,
+            "title": "Category Label",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "default": false,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "issued_at_utc": {
+            "title": "Issued At Utc",
+            "type": "string"
+          },
+          "noaa_scale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noaa Scale"
+          },
+          "orbit_impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orbit Impact"
+          },
+          "priority_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority Label"
+          },
+          "priority_score": {
+            "default": 0.0,
+            "title": "Priority Score",
+            "type": "number"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_key": {
+            "minLength": 1,
+            "title": "Source Key",
+            "type": "string"
+          },
+          "source_name": {
+            "minLength": 1,
+            "title": "Source Name",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Cn"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "title_cn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Cn"
+          },
+          "valid_to_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To Utc"
+          }
+        },
+        "required": [
+          "id",
+          "source_key",
+          "source_name",
+          "category",
+          "category_label",
+          "title",
+          "issued_at_utc"
+        ],
+        "title": "AdvisoryItem",
+        "type": "object"
+      },
+      "AdvisorySourceStatus": {
+        "properties": {
+          "fetched_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At Utc"
+          },
+          "key": {
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "cache",
+              "stale_cache",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "status"
+        ],
+        "title": "AdvisorySourceStatus",
+        "type": "object"
+      },
       "Alert": {
         "properties": {
           "deep_link": {
@@ -145,6 +501,53 @@
           "counts"
         ],
         "title": "AlertsResponse",
+        "type": "object"
+      },
+      "AltitudeGroupStat": {
+        "properties": {
+          "mean_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Decay Rate Km Per Day"
+          },
+          "median_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Decay Rate Km Per Day"
+          },
+          "n_days": {
+            "default": 0,
+            "title": "N Days",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AltitudeGroupStat",
         "type": "object"
       },
       "Antenna": {
@@ -769,6 +1172,16 @@
             ],
             "title": "Briefing Markdown"
           },
+          "components_rtn_km": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RtnComponents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "data_as_of_utc": {
             "title": "Data As Of Utc",
             "type": "string"
@@ -787,6 +1200,11 @@
             "minLength": 1,
             "title": "Event Id",
             "type": "string"
+          },
+          "fast_approach": {
+            "default": false,
+            "title": "Fast Approach",
+            "type": "boolean"
           },
           "filter_stage": {
             "minLength": 1,
@@ -860,6 +1278,11 @@
             ],
             "title": "Primary Epoch Age Days"
           },
+          "primary_epoch_stale": {
+            "default": false,
+            "title": "Primary Epoch Stale",
+            "type": "boolean"
+          },
           "relative_position_teme_km": {
             "items": {
               "type": "number"
@@ -903,6 +1326,11 @@
             ],
             "title": "Secondary Epoch Age Days"
           },
+          "secondary_epoch_stale": {
+            "default": false,
+            "title": "Secondary Epoch Stale",
+            "type": "boolean"
+          },
           "severity": {
             "enum": [
               "info",
@@ -945,6 +1373,16 @@
       },
       "ConjunctionEvent": {
         "properties": {
+          "components_rtn_km": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RtnComponents"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "data_as_of_utc": {
             "title": "Data As Of Utc",
             "type": "string"
@@ -958,6 +1396,11 @@
             "minLength": 1,
             "title": "Event Id",
             "type": "string"
+          },
+          "fast_approach": {
+            "default": false,
+            "title": "Fast Approach",
+            "type": "boolean"
           },
           "filter_stage": {
             "minLength": 1,
@@ -1004,6 +1447,22 @@
           "primary": {
             "$ref": "#/components/schemas/TargetRef"
           },
+          "primary_epoch_age_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Epoch Age Days"
+          },
+          "primary_epoch_stale": {
+            "default": false,
+            "title": "Primary Epoch Stale",
+            "type": "boolean"
+          },
           "relative_speed_km_s": {
             "minimum": 0.0,
             "title": "Relative Speed Km S",
@@ -1016,6 +1475,22 @@
           },
           "secondary": {
             "$ref": "#/components/schemas/TargetRef"
+          },
+          "secondary_epoch_age_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Epoch Age Days"
+          },
+          "secondary_epoch_stale": {
+            "default": false,
+            "title": "Secondary Epoch Stale",
+            "type": "boolean"
           },
           "severity": {
             "enum": [
@@ -1087,6 +1562,28 @@
             ],
             "title": "Notes"
           },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreeningStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "threshold_km": {
             "exclusiveMinimum": 0.0,
             "title": "Threshold Km",
@@ -1110,6 +1607,488 @@
           "threshold_km"
         ],
         "title": "ConjunctionList",
+        "type": "object"
+      },
+      "CorrelationStats": {
+        "properties": {
+          "n": {
+            "default": 0,
+            "title": "N",
+            "type": "integer"
+          },
+          "pearson_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pearson P"
+          },
+          "pearson_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pearson R"
+          },
+          "spearman_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman P"
+          },
+          "spearman_rho": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman Rho"
+          }
+        },
+        "title": "CorrelationStats",
+        "type": "object"
+      },
+      "DailyCorrelationBlock": {
+        "properties": {
+          "n_days_used": {
+            "default": 0,
+            "title": "N Days Used",
+            "type": "integer"
+          },
+          "vs_Ap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vs_SN": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vs_f107_81d": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vs_f107_adj": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vs_kp_max": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "DailyCorrelationBlock",
+        "type": "object"
+      },
+      "DailyStormCase": {
+        "properties": {
+          "end_utc": {
+            "title": "End Utc",
+            "type": "string"
+          },
+          "peak_kp": {
+            "title": "Peak Kp",
+            "type": "number"
+          },
+          "per_target": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StormDailyTarget"
+            },
+            "title": "Per Target",
+            "type": "object"
+          },
+          "scale": {
+            "title": "Scale",
+            "type": "string"
+          },
+          "start_utc": {
+            "title": "Start Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_utc",
+          "end_utc",
+          "peak_kp",
+          "scale"
+        ],
+        "title": "DailyStormCase",
+        "type": "object"
+      },
+      "DecayAnalysisResponse": {
+        "properties": {
+          "altitude_groups": {
+            "items": {
+              "$ref": "#/components/schemas/AltitudeGroupStat"
+            },
+            "title": "Altitude Groups",
+            "type": "array"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "caveats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Caveats",
+            "type": "array"
+          },
+          "daily_rate_chart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChartSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "daily_storm_cases": {
+            "items": {
+              "$ref": "#/components/schemas/DailyStormCase"
+            },
+            "title": "Daily Storm Cases",
+            "type": "array"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "history_window_end_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Window End Utc"
+          },
+          "history_window_start_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Window Start Utc"
+          },
+          "interval_storm_cases": {
+            "items": {
+              "$ref": "#/components/schemas/IntervalStormCase"
+            },
+            "title": "Interval Storm Cases",
+            "type": "array"
+          },
+          "interval_targets": {
+            "items": {
+              "$ref": "#/components/schemas/IntervalTargetStat"
+            },
+            "title": "Interval Targets",
+            "type": "array"
+          },
+          "lag_best": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LagPoint"
+            },
+            "title": "Lag Best",
+            "type": "object"
+          },
+          "lag_scan": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/LagPoint"
+              },
+              "type": "array"
+            },
+            "title": "Lag Scan",
+            "type": "object"
+          },
+          "method": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Method",
+            "type": "object"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "per_target": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DailyCorrelationBlock"
+            },
+            "title": "Per Target",
+            "type": "object"
+          },
+          "pooled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DailyCorrelationBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "storm_events_used": {
+            "items": {
+              "$ref": "#/components/schemas/StormEventRef"
+            },
+            "title": "Storm Events Used",
+            "type": "array"
+          },
+          "superposed_epoch": {
+            "items": {
+              "$ref": "#/components/schemas/SuperposedPoint"
+            },
+            "title": "Superposed Epoch",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DecayTargetStat"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "demo_mode"
+        ],
+        "title": "DecayAnalysisResponse",
+        "type": "object"
+      },
+      "DecayTargetStat": {
+        "properties": {
+          "altitude_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Altitude Km"
+          },
+          "bstar_latest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bstar Latest"
+          },
+          "bstar_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bstar Mean"
+          },
+          "first_day_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day Utc"
+          },
+          "last_day_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day Utc"
+          },
+          "maneuvers": {
+            "items": {
+              "$ref": "#/components/schemas/ManeuverFlag"
+            },
+            "maxItems": 30,
+            "title": "Maneuvers",
+            "type": "array"
+          },
+          "max_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Decay Rate Km Per Day"
+          },
+          "mean_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Decay Rate Km Per Day"
+          },
+          "median_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Decay Rate Km Per Day"
+          },
+          "min_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Decay Rate Km Per Day"
+          },
+          "n_days": {
+            "default": 0,
+            "title": "N Days",
+            "type": "integer"
+          },
+          "n_maneuver_days": {
+            "default": 0,
+            "title": "N Maneuver Days",
+            "type": "integer"
+          },
+          "n_valid_days": {
+            "default": 0,
+            "title": "N Valid Days",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "norad_id",
+          "name"
+        ],
+        "title": "DecayTargetStat",
         "type": "object"
       },
       "EndpointInfo": {
@@ -1198,6 +2177,287 @@
           "id"
         ],
         "title": "EntityRef",
+        "type": "object"
+      },
+      "ExtremeRegion": {
+        "properties": {
+          "key": {
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "match_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Match Count",
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Id"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "ExtremeRegion",
+        "type": "object"
+      },
+      "ExtremeWarningsResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "critical_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Critical Count",
+            "type": "integer"
+          },
+          "degraded": {
+            "default": false,
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "excluded_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Excluded Count",
+            "type": "integer"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "info_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Info Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExtremeWeatherWarning"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kpis": {
+            "items": {
+              "$ref": "#/components/schemas/KpiItem"
+            },
+            "maxItems": 6,
+            "title": "Kpis",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/ExtremeRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "source_total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Source Total",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRef"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Types",
+            "type": "array"
+          },
+          "warning_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Warning Count",
+            "type": "integer"
+          },
+          "watch_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Watch Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "demo_mode"
+        ],
+        "title": "ExtremeWarningsResponse",
+        "type": "object"
+      },
+      "ExtremeWeatherWarning": {
+        "properties": {
+          "alert_type": {
+            "minLength": 1,
+            "title": "Alert Type",
+            "type": "string"
+          },
+          "color": {
+            "description": "预警颜色：红色/橙色/黄色/蓝色",
+            "minLength": 1,
+            "title": "Color",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "issued_at_utc": {
+            "title": "Issued At Utc",
+            "type": "string"
+          },
+          "issued_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued Local"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "matched_region_key": {
+            "minLength": 1,
+            "title": "Matched Region Key",
+            "type": "string"
+          },
+          "matched_region_name": {
+            "minLength": 1,
+            "title": "Matched Region Name",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_name": {
+            "minLength": 1,
+            "title": "Source Name",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station Id"
+          },
+          "title": {
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "alert_type",
+          "color",
+          "severity",
+          "issued_at_utc",
+          "matched_region_key",
+          "matched_region_name",
+          "source_name"
+        ],
+        "title": "ExtremeWeatherWarning",
         "type": "object"
       },
       "Features": {
@@ -1495,6 +2755,313 @@
         "title": "GanttTask",
         "type": "object"
       },
+      "GlobeEvent": {
+        "properties": {
+          "event_id": {
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "fast_approach": {
+            "default": false,
+            "title": "Fast Approach",
+            "type": "boolean"
+          },
+          "level": {
+            "enum": [
+              "red",
+              "orange",
+              "yellow",
+              "blue"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "miss_distance_km": {
+            "title": "Miss Distance Km",
+            "type": "number"
+          },
+          "primary_position_teme": {
+            "$ref": "#/components/schemas/Vec3"
+          },
+          "relative_speed_km_s": {
+            "title": "Relative Speed Km S",
+            "type": "number"
+          },
+          "secondary_name": {
+            "title": "Secondary Name",
+            "type": "string"
+          },
+          "secondary_norad_id": {
+            "title": "Secondary Norad Id",
+            "type": "integer"
+          },
+          "secondary_object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Object Type"
+          },
+          "secondary_position_teme": {
+            "$ref": "#/components/schemas/Vec3"
+          },
+          "secondary_target_id": {
+            "title": "Secondary Target Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "tca_utc": {
+            "title": "Tca Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "severity",
+          "level",
+          "tca_utc",
+          "miss_distance_km",
+          "relative_speed_km_s",
+          "primary_position_teme",
+          "secondary_position_teme",
+          "secondary_target_id",
+          "secondary_name",
+          "secondary_norad_id"
+        ],
+        "title": "GlobeEvent",
+        "type": "object"
+      },
+      "GlobeResponse": {
+        "properties": {
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "demo_mode": {
+            "title": "Demo Mode",
+            "type": "boolean"
+          },
+          "earth_gmst_rad": {
+            "default": 0.0,
+            "title": "Earth Gmst Rad",
+            "type": "number"
+          },
+          "earth_radius_km": {
+            "default": 6378.137,
+            "title": "Earth Radius Km",
+            "type": "number"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/GlobeEvent"
+            },
+            "maxItems": 60,
+            "title": "Events",
+            "type": "array"
+          },
+          "frame": {
+            "const": "TEME",
+            "default": "TEME",
+            "title": "Frame",
+            "type": "string"
+          },
+          "generated_at_utc": {
+            "title": "Generated At Utc",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "primary": {
+            "$ref": "#/components/schemas/GlobeTarget"
+          },
+          "secondaries": {
+            "items": {
+              "$ref": "#/components/schemas/GlobeTarget"
+            },
+            "maxItems": 60,
+            "title": "Secondaries",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "window": {
+            "$ref": "#/components/schemas/TimeWindow"
+          }
+        },
+        "required": [
+          "generated_at_utc",
+          "as_of_utc",
+          "window",
+          "demo_mode",
+          "primary"
+        ],
+        "title": "GlobeResponse",
+        "type": "object"
+      },
+      "GlobeTarget": {
+        "properties": {
+          "alt_km": {
+            "title": "Alt Km",
+            "type": "number"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "lat_deg": {
+            "title": "Lat Deg",
+            "type": "number"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "lon_deg": {
+            "title": "Lon Deg",
+            "type": "number"
+          },
+          "miss_distance_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Miss Distance Km"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
+          },
+          "position_teme": {
+            "$ref": "#/components/schemas/Vec3"
+          },
+          "relative_speed_km_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relative Speed Km S"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "secondary"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "tca_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tca Utc"
+          },
+          "track_teme": {
+            "items": {
+              "$ref": "#/components/schemas/Vec3"
+            },
+            "maxItems": 400,
+            "title": "Track Teme",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "name",
+          "norad_id",
+          "position_teme",
+          "lat_deg",
+          "lon_deg",
+          "alt_km"
+        ],
+        "title": "GlobeTarget",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1506,6 +3073,162 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IntervalStormCase": {
+        "properties": {
+          "end_utc": {
+            "title": "End Utc",
+            "type": "string"
+          },
+          "peak_kp": {
+            "title": "Peak Kp",
+            "type": "number"
+          },
+          "per_target": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IntervalStormTarget"
+            },
+            "title": "Per Target",
+            "type": "object"
+          },
+          "scale": {
+            "title": "Scale",
+            "type": "string"
+          },
+          "start_utc": {
+            "title": "Start Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_utc",
+          "end_utc",
+          "peak_kp",
+          "scale"
+        ],
+        "title": "IntervalStormCase",
+        "type": "object"
+      },
+      "IntervalStormTarget": {
+        "properties": {
+          "decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay Rate Km Per Day"
+          },
+          "maneuver_suspected": {
+            "default": false,
+            "title": "Maneuver Suspected",
+            "type": "boolean"
+          },
+          "quiet_median_decay_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Median Decay Km Per Day"
+          },
+          "ratio_to_quiet": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio To Quiet"
+          },
+          "valid_decay_interval": {
+            "default": false,
+            "title": "Valid Decay Interval",
+            "type": "boolean"
+          }
+        },
+        "title": "IntervalStormTarget",
+        "type": "object"
+      },
+      "IntervalTargetStat": {
+        "properties": {
+          "intervals_count": {
+            "default": 0,
+            "title": "Intervals Count",
+            "type": "integer"
+          },
+          "mean_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Decay Rate Km Per Day"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "norad_id": {
+            "title": "Norad Id",
+            "type": "integer"
+          },
+          "snapshots_count": {
+            "default": 0,
+            "title": "Snapshots Count",
+            "type": "integer"
+          },
+          "valid_intervals": {
+            "default": 0,
+            "title": "Valid Intervals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "norad_id",
+          "name"
+        ],
+        "title": "IntervalTargetStat",
+        "type": "object"
+      },
+      "KpForecastPoint": {
+        "properties": {
+          "kp": {
+            "title": "Kp",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "estimated",
+              "predicted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time_utc",
+          "kp",
+          "status"
+        ],
+        "title": "KpForecastPoint",
         "type": "object"
       },
       "KpiItem": {
@@ -1585,6 +3308,66 @@
         "title": "KpiItem",
         "type": "object"
       },
+      "LagPoint": {
+        "properties": {
+          "lag_days": {
+            "default": 0,
+            "title": "Lag Days",
+            "type": "integer"
+          },
+          "n": {
+            "default": 0,
+            "title": "N",
+            "type": "integer"
+          },
+          "pearson_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pearson P"
+          },
+          "pearson_r": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pearson R"
+          },
+          "spearman_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman P"
+          },
+          "spearman_rho": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spearman Rho"
+          }
+        },
+        "title": "LagPoint",
+        "type": "object"
+      },
       "LogEntry": {
         "properties": {
           "level": {
@@ -1644,6 +3427,41 @@
           "as_of_utc"
         ],
         "title": "LogsResponse",
+        "type": "object"
+      },
+      "ManeuverFlag": {
+        "properties": {
+          "day_utc": {
+            "title": "Day Utc",
+            "type": "string"
+          },
+          "decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decay Rate Km Per Day"
+          },
+          "maneuver_da_km": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maneuver Da Km"
+          }
+        },
+        "required": [
+          "day_utc"
+        ],
+        "title": "ManeuverFlag",
         "type": "object"
       },
       "MapLegendItem": {
@@ -1936,6 +3754,16 @@
             "title": "Satellites",
             "type": "array"
           },
+          "screening_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreeningStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "selected_satellite_id": {
             "minLength": 1,
             "title": "Selected Satellite Id",
@@ -2107,6 +3935,166 @@
           "failures"
         ],
         "title": "PlatformStatus",
+        "type": "object"
+      },
+      "PolarActivity": {
+        "properties": {
+          "aurora_forecast_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aurora Forecast At Utc"
+          },
+          "aurora_observed_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aurora Observed At Utc"
+          },
+          "drap_max_haf_mhz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap Max Haf Mhz"
+          },
+          "drap_north_polar_max_haf_mhz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap North Polar Max Haf Mhz"
+          },
+          "drap_proton_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap Proton Message"
+          },
+          "drap_recovery_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap Recovery Time"
+          },
+          "drap_south_polar_max_haf_mhz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap South Polar Max Haf Mhz"
+          },
+          "drap_valid_at_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap Valid At Utc"
+          },
+          "drap_xray_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drap Xray Message"
+          },
+          "north_equatorward_lat_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "North Equatorward Lat Deg"
+          },
+          "north_max_prob_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "North Max Prob Pct"
+          },
+          "polar_ge10_cell_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar Ge10 Cell Pct"
+          },
+          "south_equatorward_lat_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "South Equatorward Lat Deg"
+          },
+          "south_max_prob_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "South Max Prob Pct"
+          }
+        },
+        "title": "PolarActivity",
         "type": "object"
       },
       "ProblemDetails": {
@@ -2332,6 +4320,30 @@
         "title": "Recommendation",
         "type": "object"
       },
+      "RtnComponents": {
+        "description": "主星 RTN 系下的相对位置分量（主星 − 次星，km）。",
+        "properties": {
+          "cross_track_km": {
+            "title": "Cross Track Km",
+            "type": "number"
+          },
+          "in_track_km": {
+            "title": "In Track Km",
+            "type": "number"
+          },
+          "radial_km": {
+            "title": "Radial Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "radial_km",
+          "in_track_km",
+          "cross_track_km"
+        ],
+        "title": "RtnComponents",
+        "type": "object"
+      },
       "Satellite": {
         "additionalProperties": false,
         "properties": {
@@ -2366,6 +4378,17 @@
       },
       "SatelliteOption": {
         "properties": {
+          "epoch_age_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epoch Age Days"
+          },
           "epoch_utc": {
             "anyOf": [
               {
@@ -2376,6 +4399,17 @@
               }
             ],
             "title": "Epoch Utc"
+          },
+          "gp_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gp Source"
           },
           "label": {
             "minLength": 1,
@@ -2429,6 +4463,244 @@
           "role"
         ],
         "title": "SatelliteOption",
+        "type": "object"
+      },
+      "ScaleDay": {
+        "properties": {
+          "day_utc": {
+            "title": "Day Utc",
+            "type": "string"
+          },
+          "g_scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "G Scale"
+          },
+          "g_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "G Severity",
+            "type": "string"
+          },
+          "g_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "G Text"
+          },
+          "kind": {
+            "enum": [
+              "observed",
+              "current",
+              "forecast"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "r_major_prob_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Major Prob Pct"
+          },
+          "r_minor_prob_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Minor Prob Pct"
+          },
+          "r_scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Scale"
+          },
+          "r_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "R Severity",
+            "type": "string"
+          },
+          "r_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "R Text"
+          },
+          "s_prob_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Prob Pct"
+          },
+          "s_scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Scale"
+          },
+          "s_severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "watch",
+              "warning",
+              "critical"
+            ],
+            "title": "S Severity",
+            "type": "string"
+          },
+          "s_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Text"
+          }
+        },
+        "required": [
+          "day_utc",
+          "kind"
+        ],
+        "title": "ScaleDay",
+        "type": "object"
+      },
+      "ScreeningStats": {
+        "properties": {
+          "blue": {
+            "default": 0,
+            "title": "Blue",
+            "type": "integer"
+          },
+          "candidate_pairs": {
+            "default": 0,
+            "title": "Candidate Pairs",
+            "type": "integer"
+          },
+          "catalog_groups": {
+            "default": 0,
+            "title": "Catalog Groups",
+            "type": "integer"
+          },
+          "catalog_total": {
+            "default": 0,
+            "title": "Catalog Total",
+            "type": "integer"
+          },
+          "events_total": {
+            "default": 0,
+            "title": "Events Total",
+            "type": "integer"
+          },
+          "horizon_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Horizon Days"
+          },
+          "orange": {
+            "default": 0,
+            "title": "Orange",
+            "type": "integer"
+          },
+          "red": {
+            "default": 0,
+            "title": "Red",
+            "type": "integer"
+          },
+          "refine_calls": {
+            "default": 0,
+            "title": "Refine Calls",
+            "type": "integer"
+          },
+          "runtime_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Seconds"
+          },
+          "shell_debris_like": {
+            "default": 0,
+            "title": "Shell Debris Like",
+            "type": "integer"
+          },
+          "shell_kept": {
+            "default": 0,
+            "title": "Shell Kept",
+            "type": "integer"
+          },
+          "yellow": {
+            "default": 0,
+            "title": "Yellow",
+            "type": "integer"
+          }
+        },
+        "title": "ScreeningStats",
         "type": "object"
       },
       "SituationSummary": {
@@ -2735,9 +5007,19 @@
             "items": {
               "$ref": "#/components/schemas/SpaceWeatherIndex"
             },
-            "maxItems": 8,
+            "maxItems": 10,
             "title": "Indices",
             "type": "array"
+          },
+          "kp_chart": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChartSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sources": {
             "items": {
@@ -3186,6 +5468,123 @@
         "title": "StationWeather",
         "type": "object"
       },
+      "StormDailyTarget": {
+        "properties": {
+          "n_quiet_days": {
+            "default": 0,
+            "title": "N Quiet Days",
+            "type": "integer"
+          },
+          "n_storm_days": {
+            "default": 0,
+            "title": "N Storm Days",
+            "type": "integer"
+          },
+          "quiet_median_decay_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Median Decay Km Per Day"
+          },
+          "ratio_to_quiet": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio To Quiet"
+          },
+          "storm_mean_decay_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storm Mean Decay Km Per Day"
+          }
+        },
+        "title": "StormDailyTarget",
+        "type": "object"
+      },
+      "StormEventRef": {
+        "properties": {
+          "end_utc": {
+            "title": "End Utc",
+            "type": "string"
+          },
+          "peak_kp": {
+            "title": "Peak Kp",
+            "type": "number"
+          },
+          "scale": {
+            "title": "Scale",
+            "type": "string"
+          },
+          "start_utc": {
+            "title": "Start Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_utc",
+          "end_utc",
+          "peak_kp",
+          "scale"
+        ],
+        "title": "StormEventRef",
+        "type": "object"
+      },
+      "SuperposedPoint": {
+        "properties": {
+          "mean_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Decay Rate Km Per Day"
+          },
+          "median_decay_rate_km_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Decay Rate Km Per Day"
+          },
+          "n": {
+            "default": 0,
+            "title": "N",
+            "type": "integer"
+          },
+          "offset_days": {
+            "title": "Offset Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "offset_days"
+        ],
+        "title": "SuperposedPoint",
+        "type": "object"
+      },
       "TargetRef": {
         "properties": {
           "cospar_id": {
@@ -3218,6 +5617,17 @@
               }
             ],
             "title": "Object Group"
+          },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Object Type"
           },
           "role": {
             "default": "secondary",
@@ -3303,6 +5713,29 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "Vec3": {
+        "properties": {
+          "x_km": {
+            "title": "X Km",
+            "type": "number"
+          },
+          "y_km": {
+            "title": "Y Km",
+            "type": "number"
+          },
+          "z_km": {
+            "title": "Z Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_km",
+          "y_km",
+          "z_km"
+        ],
+        "title": "Vec3",
         "type": "object"
       },
       "WeatherOverview": {
@@ -3424,12 +5857,54 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/orbit/advisories": {
+      "get": {
+        "operationId": "advisories_api_v1_orbit_advisories_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdvisoriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "空间天气预警播报（NOAA SWPC 警报/预警 · NASA DONKI 事件 · 极区吸收/极光 · Kp 与 3 天预报）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/advisories/refresh": {
+      "post": {
+        "operationId": "advisories_refresh_api_v1_orbit_advisories_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdvisoriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "手动刷新空间天气预警播报（跳过各源缓存 TTL，重新抓取 NOAA SWPC / NASA DONKI）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
     "/api/v1/orbit/conjunctions": {
       "get": {
         "operationId": "conjunctions_api_v1_orbit_conjunctions_get",
         "parameters": [
           {
-            "description": "预测窗口天数：3 / 5 / 7",
+            "description": "预测窗口天数：1–14（缺省 7）",
             "in": "query",
             "name": "window_days",
             "required": false,
@@ -3442,7 +5917,7 @@
                   "type": "null"
                 }
               ],
-              "description": "预测窗口天数：3 / 5 / 7",
+              "description": "预测窗口天数：1–14（缺省 7）",
               "title": "Window Days"
             }
           },
@@ -3487,7 +5962,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "接近事件列表（TCA 距离初筛）",
+        "summary": "接近事件列表（TCA 距离初筛，含残骸/火箭体）",
         "tags": [
           "轨道预警"
         ]
@@ -3556,6 +6031,24 @@
               "description": "卫星 ID（NORAD 号字符串）",
               "title": "Satellite Id"
             }
+          },
+          {
+            "description": "外推窗口天数：1–14（缺省 7）",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "外推窗口天数：1–14（缺省 7）",
+              "title": "Window Days"
+            }
           }
         ],
         "responses": {
@@ -3580,18 +6073,69 @@
             "description": "Validation Error"
           }
         },
-        "summary": "选中卫星高度衰减曲线（ChartSpec 单 Y 轴 km）",
+        "summary": "选中卫星高度曲线（历史实测 + 未来 SGP4 外推，单 Y 轴 km）",
         "tags": [
           "轨道预警"
         ]
       }
     },
-    "/api/v1/orbit/overview": {
+    "/api/v1/orbit/decay/analysis": {
       "get": {
-        "operationId": "overview_api_v1_orbit_overview_get",
+        "operationId": "decay_analysis_api_v1_orbit_decay_analysis_get",
         "parameters": [
           {
-            "description": "预测窗口天数：3 / 5 / 7",
+            "description": "逐日衰减率曲线选中的卫星 ID（缺省首个 LEO 样本星）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "逐日衰减率曲线选中的卫星 ID（缺省首个 LEO 样本星）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecayAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "低轨衰减分析（逐日衰减率、相关性、滞后扫描、磁暴叠加历元、高度分组）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/globe": {
+      "get": {
+        "operationId": "globe_api_v1_orbit_globe_get",
+        "parameters": [
+          {
+            "description": "预测窗口天数：1–14（缺省 7）",
             "in": "query",
             "name": "window_days",
             "required": false,
@@ -3604,7 +6148,76 @@
                   "type": "null"
                 }
               ],
-              "description": "预测窗口天数：3 / 5 / 7",
+              "description": "预测窗口天数：1–14（缺省 7）",
+              "title": "Window Days"
+            }
+          },
+          {
+            "description": "主星 ID（NORAD 号字符串）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "主星 ID（NORAD 号字符串）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "3D 空间态势（主星轨道 + 接近目标/残骸 ECEF 位置与轨道）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/overview": {
+      "get": {
+        "operationId": "overview_api_v1_orbit_overview_get",
+        "parameters": [
+          {
+            "description": "预测窗口天数：1–14（缺省 7）",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "预测窗口天数：1–14（缺省 7）",
               "title": "Window Days"
             }
           },
@@ -3649,7 +6262,76 @@
             "description": "Validation Error"
           }
         },
-        "summary": "轨道预警总览（KPI + 空间天气 + 衰减曲线 + 计数）",
+        "summary": "轨道预警总览（KPI + 空间天气 + 衰减/外推曲线 + 计数）",
+        "tags": [
+          "轨道预警"
+        ]
+      }
+    },
+    "/api/v1/orbit/refresh": {
+      "post": {
+        "operationId": "refresh_api_v1_orbit_refresh_post",
+        "parameters": [
+          {
+            "description": "预测窗口天数：1–14（缺省 7）",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "预测窗口天数：1–14（缺省 7）",
+              "title": "Window Days"
+            }
+          },
+          {
+            "description": "选中的卫星 ID（可选）",
+            "in": "query",
+            "name": "satellite_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "选中的卫星 ID（可选）",
+              "title": "Satellite Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrbitOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "手动刷新轨道预警（跳过快照 TTL，节流拉取最新 Space-Track/CelesTrak GP 与空间天气后重算）",
         "tags": [
           "轨道预警"
         ]
@@ -4115,6 +6797,48 @@
         "summary": "健康检查与模块清单",
         "tags": [
           "平台"
+        ]
+      }
+    },
+    "/api/v1/weather/extreme-warnings": {
+      "get": {
+        "operationId": "extreme_warnings_api_v1_weather_extreme_warnings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtremeWarningsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "极端天气预警（中央气象台 NMC 预警信号；仅关注地区 + 极端类型白名单）",
+        "tags": [
+          "气象态势"
+        ]
+      }
+    },
+    "/api/v1/weather/extreme-warnings/refresh": {
+      "post": {
+        "operationId": "extreme_warnings_refresh_api_v1_weather_extreme_warnings_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtremeWarningsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "刷新极端天气预警（忽略缓存重新抓取 NMC 预警列表并按配置过滤）",
+        "tags": [
+          "气象态势"
         ]
       }
     },

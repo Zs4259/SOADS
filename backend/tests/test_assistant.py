@@ -264,3 +264,59 @@ def test_build_context_contains_summary_alerts_and_truncates(tmp_path):
     long_context, _ = build_context(long_snapshot)
     assert len(long_context) <= MAX_CONTEXT_CHARS
     assert "上下文已截断" in long_context
+
+
+def test_project_knowledge_and_question_aware_artifact_selection(tmp_path):
+    from app.core.artifacts import ArtifactStore
+    from app.core.assistant import build_few_shot, route_intent, system_prompt
+
+    store = ArtifactStore(tmp_path / "artifacts", lambda mid: mid in ("orbit", "schedule", "weather"))
+    for mid, name, payload in (
+        ("orbit", "orbit_snapshot", {"title": "轨道总览", "summary": "总览", "data": {"primaries": ["01A"], "kp": 3.2}}),
+        ("orbit", "orbit_conjunctions", {"title": "接近事件", "summary": "9起", "data": {"events": [{"miss_km": 7.9}]}}),
+        ("orbit", "orbit_decay_analysis", {"title": "衰减分析", "summary": "CSS 114.6", "data": {"targets": [{"name": "CSS"}]}}),
+        ("schedule", "schedule_state", {"title": "调度状态", "summary": "8任务", "data": {"tasks": [{"code": "T-001"}]}}),
+        ("schedule", "schedule_resources", {"title": "资源配置", "summary": "14面", "data": {"ka_default": "20GHz"}}),
+        ("weather", "station_risk", {"title": "站点风险", "summary": "海事关注", "data": {"items": [{"name": "海事"}]}}),
+    ):
+        store.write(mid, name, {"as_of_utc": "2026-12-21T01:00:00Z", **payload})
+    snapshot = make_snapshot(
+        [
+            OverviewModule(module_id="orbit", module_title="轨道预警", status="ok",
+                           summary=make_summary("orbit", "轨道预警")),
+            OverviewModule(module_id="schedule", module_title="多星调度", status="ok",
+                           summary=make_summary("schedule", "多星调度")),
+            OverviewModule(module_id="weather", module_title="气象态势", status="ok",
+                           summary=make_summary("weather", "气象态势")),
+        ]
+    )
+    # 系统提示注入项目知识
+    prompt = system_prompt("2026-12-21T01:00:00Z")
+    assert "/m/orbit/conjunctions" in prompt and "Space-Track" in prompt and "只读" in prompt
+    assert route_intent("系统包含哪些模块和页面？") == ("general", None)
+    assert route_intent("当前调度任务与站址天线配置") == ("schedule", ["schedule"])
+    intent, mods = route_intent("各站Ka天线参数与雨衰选择仰角怎么设置？")
+    assert intent == "schedule" and set(mods) == {"schedule", "weather"}
+    assert route_intent("低轨样本星衰减最快的是哪颗？") == ("orbit", ["orbit"])
+
+    # 接近事件问题：注入 orbit_snapshot + orbit_conjunctions，不注入衰减产物
+    ctx_ev, _ = build_context(snapshot, store, module_ids=["orbit"], include_artifact_data=True,
+                              question="未来7天有哪些接近事件？有没有残骸？")
+    assert 'orbit_conjunctions（' in ctx_ev and '"miss_km":7.9' in ctx_ev
+    assert '"targets":' not in ctx_ev
+    # 衰减问题：注入 decay 产物，不注入事件清单
+    ctx_de, _ = build_context(snapshot, store, module_ids=["orbit"], include_artifact_data=True,
+                              question="低轨样本星衰减最快的是哪颗？")
+    assert 'orbit_decay_analysis（' in ctx_de and '"targets":[{"name":"CSS"}]' in ctx_de
+    assert '"miss_km":' not in ctx_de
+    # 平台级泛问：只用摘要不含产物 data；带数据对象时附带产物
+    ctx_know, _ = build_context(snapshot, store, module_ids=None, include_artifact_data=True,
+                                question="系统包含哪些模块、页面和数据来源？")
+    assert "轨道预警" in ctx_know and "多星调度" in ctx_know and "气象态势" in ctx_know
+    assert "orbit_decay_analysis" not in ctx_know and "T-001" not in ctx_know
+    ctx_data, _ = build_context(snapshot, store, module_ids=None, include_artifact_data=True,
+                                question="当前调度任务 T-001 状态如何？")
+    assert "schedule/schedule_state" in ctx_data and "T-001" in ctx_data
+    # 单模块问题时示例不出现其他模块名称
+    ex = build_few_shot(snapshot, ["weather"])
+    assert all("轨道预警" not in e for e in ex)

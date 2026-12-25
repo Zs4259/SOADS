@@ -45,6 +45,7 @@ from app.core.module import PlatformContext
 from app.core.timeutil import parse_utc, to_utc_z
 
 from . import schemas
+from . import extreme_warnings
 from . import open_meteo_forecast
 from . import rain_fade
 from . import station_source
@@ -996,6 +997,7 @@ def _overview_from_snapshot(
     items = _station_views(ctx, snapshot)
     alerts = _alerts(ctx, snapshot, items)
     _ensure_artifact(ctx, snapshot, items)
+    extreme_warnings.write_artifact(ctx, load_weather_config())
     radar_cfg = _radar_cfg()
     radar_available = bool(not demo and str(radar_cfg.get("meta_url", "")).strip())
     notes_parts: list[str] = []
@@ -1446,6 +1448,7 @@ def _summary_from_snapshot(
     items = _station_views(ctx, snapshot)
     alerts = _alerts(ctx, snapshot, items)
     _ensure_artifact(ctx, snapshot, items)
+    extreme_warnings.write_artifact(ctx, load_weather_config())
 
     prefix = "示例数据：" if demo else ""
     max_sev: Severity = "info"
@@ -1561,3 +1564,8 @@ def build_alerts_for_ctx(ctx: PlatformContext) -> list[Alert]:
         return []
     snapshot, _stale = cached
     return _alerts(ctx, snapshot, _station_views(ctx, snapshot))
+
+
+def get_extreme_warnings(ctx: PlatformContext, force: bool = False) -> schemas.ExtremeWarningsResponse:
+    """极端天气预警（中央气象台 NMC，仅关注地区 + 极端类型白名单）：真实抓取缓存/演示 fixture。"""
+    return extreme_warnings.get_extreme_warnings(ctx, load_weather_config(), force=force)
