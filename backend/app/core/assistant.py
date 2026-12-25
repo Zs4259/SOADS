@@ -91,7 +91,8 @@ PROJECT_KNOWLEDGE = """【项目知识：SOADS 卫星运控辅助决策工作台
 - 告警：info 提示 / watch 关注 / warning 警告 / critical 严重；时间一律 UTC；缺失为 —；数据源：Open-Meteo、RainViewer、Space-Track、CelesTrak、GFZ、NOAA SWPC、NASA DONKI、中央气象台 NMC（极端天气预警）；本地 Ollama 模型。"""
 
 CONTEXT_FIELD_NOTES = """### 字段口径
-- orbit_conjunctions：miss_km=最小距离；rel_speed_km_s=相对速度；tca_utc=TCA；rtn_km=[径向,沿迹,法向]；object_type=次星类型（PAYLOAD载荷/DEBRIS残骸/ROCKET BODY火箭残骸）；debris_like_events=残骸类事件数。
+- orbit_conjunctions：miss_km=最小距离；rel_speed_km_s=相对速度；tca_utc=TCA；rtn_km=[径向,沿迹,法向]；object_type=次星类型（PAYLOAD卫星/DEBRIS残骸/ROCKET BODY火箭残骸）；debris_like_events=残骸类事件数。
+- orbit_snapshot.space_weather：kp/ap/dst_nt/f107_sfu/xray_class；proton_pfu=≥10 MeV 质子通量，proton100_pfu=≥100 MeV 质子通量，electron_pfu=≥2 MeV 电子通量；solar_wind_kms=太阳风速度，solar_wind_density_pcm3=质子密度，solar_wind_dynp_npa=太阳风动压(nPa)；bz_nt=行星际磁场 Bz(南向负值易引发地磁暴)，bt_nt=总磁场 Bt；观察面板还含 ≥2 MeV 电子/≥100 MeV 质子/太阳风密度/动压/Bz 等指标。
 - orbit_decay_analysis：m_per_day=日衰减率(米/天,正=衰减)；alt_km=半长轴高度；maneuver_days=已剔除的疑似机动天数；CSS=天和核心舱(48274)；storms_daily_gp_history 为逐日分辨率(2026-01)，storms_snapshot_interval 为周–月快照(2024-05)；ratios_vs_quiet=“样本星 倍数倍”。
 - weather/station_risk：forecast_max_rain_fade_db=未来24h Ka雨衰峰值(dB)，不是余量；severity=站点风险级别；这是站点降雨/阵风/雨衰风险，不是极端天气官方预警。
 - weather/extreme_warnings：items 为中央气象台 NMC 官方预警信号，已过滤为「关注地区（喀什/佳木斯/海南/海事·上海）+ 极端类型白名单（暴雨/暴雪/台风/雷雨大风/大风/海上大风/海区大风/强季风/冰雹/沙尘暴）」；**回答各地区条数/类型条数必须直接引用 data.overview、regions[].match_count 与 regions[].by_type，禁止自行逐条重数或猜测**；total=关注地区命中总条数，source_total=来源总条数，excluded_count=隐藏的不相关条数；items[].issuer=发布单位、type=类型、severity=级别（蓝=info/黄=watch/橙=warning/红=critical）。回答时简明归纳地区/类型条数与级别即可；这是官方内容，不是站点阵风/雨衰告警。

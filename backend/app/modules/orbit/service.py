@@ -690,12 +690,24 @@ def _write_artifact(ctx: PlatformContext, snapshot: dict[str, Any]) -> None:
             "perigee_alt_km": x.get("perigee_alt_km"), "apogee_alt_km": x.get("apogee_alt_km"),
             "pred_alt_range_km": [x.get("pred_alt_min_km"), x.get("pred_alt_max_km")],
         })
+    sw_speed = cur.get("solar_wind_speed_kms")
+    sw_density = cur.get("solar_wind_density_pcm3")
+    sw_dynp = (
+        round(1.6726e-6 * float(sw_density) * float(sw_speed) ** 2, 3)
+        if isinstance(sw_density, (int, float)) and isinstance(sw_speed, (int, float))
+        else None
+    )
     sw_compact = {
         "kp": _round_num(cur.get("kp"), 2), "ap": next((i.value for i in panel.indices if i.key == "ap"), None),
         "dst_nt": _round_num(cur.get("dst_nt"), 1), "f107_sfu": _round_num(cur.get("f107_sfu"), 1),
         "f107_81d_sfu": _round_num(cur.get("f107_81d_mean"), 1),
         "xray_class": cur.get("xray_class"), "proton_pfu": _round_num(cur.get("proton_flux_gt10mev_pfu"), 3),
-        "solar_wind_kms": _round_num(cur.get("solar_wind_speed_kms"), 1), "bz_nt": _round_num(cur.get("bz_nt"), 2),
+        "proton100_pfu": _round_num(cur.get("proton_flux_gt100mev_pfu"), 3),
+        "electron_pfu": _round_num(cur.get("electron_flux_gt2mev_pfu"), 1),
+        "solar_wind_kms": _round_num(sw_speed, 1),
+        "solar_wind_density_pcm3": _round_num(sw_density, 3),
+        "solar_wind_dynp_npa": sw_dynp,
+        "bz_nt": _round_num(cur.get("bz_nt"), 2), "bt_nt": _round_num(cur.get("imf_bt_nt"), 2),
         "observed_at_utc": cur.get("observed_at"), "degraded": bool(cur.get("degraded")),
         "recent_events": [f"{e.kind}:{e.title}" for e in panel.events[:4]],
     }
