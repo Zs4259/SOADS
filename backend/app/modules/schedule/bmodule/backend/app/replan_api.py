@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+from .schedule_api import RelaySettings
 from typing import Literal
 
 from .models import normalize_utc
@@ -19,6 +20,11 @@ class ReplanRequest(BaseModel):
         "lexicographic", "weighted_sum", "epsilon",
         "pareto_scan", "nsga2", "nsga3",
     ] | None = None
+    link_strategy: Literal["fixed", "auto", "relay"] | None = None
+    relay: RelaySettings | None = None
+    relay_gain_s: int | None = Field(default=None, ge=0, le=3600)
+    min_station_dwell_s: int | None = Field(default=None, ge=0, le=3600)
+    max_station_switches_per_satellite_day: int | None = Field(default=None, ge=0, le=100)
     freeze_before_utc: str | None = None
     expand_scope: bool = False
     compact_response: bool = False
@@ -52,6 +58,10 @@ def execute_replan_endpoint(payload: ReplanRequest, request: Request) -> dict:
                 cache_state=request.app.state,
                 compact_response=payload.compact_response,
                 method=payload.method,
+                policy=payload.model_dump(exclude_unset=True, include={
+                    "link_strategy", "relay", "relay_gain_s", "min_station_dwell_s",
+                    "max_station_switches_per_satellite_day",
+                }),
             )
         else:
             if payload.event.kind == "demand":
@@ -64,9 +74,7 @@ def execute_replan_endpoint(payload: ReplanRequest, request: Request) -> dict:
                 expand_scope=payload.expand_scope,
                 scope=payload.scope,
             )
-    except ReplanError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except PlanHistoryError as exc:
+    except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result.get("history"):
         request.app.state.current_schedule_plan = result["plan"]

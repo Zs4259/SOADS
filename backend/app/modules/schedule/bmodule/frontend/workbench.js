@@ -118,31 +118,25 @@ function setCoverageWeights(weights) {
 }
 
 
-const nsgaDefaults = {
-  fixed: { population: 66, generations: 40 },
-  relay: { population: 6, generations: 3 },
-};
-
 function renderMethodParams() {
   const method = $('schedule-method').value;
   const genetic = ['nsga2', 'nsga3'].includes(method);
+  syncRelaySettings();
   $('schedule-method-params').hidden = method === 'lexicographic';
   $('weighted-params').hidden = true;
   $('coverage-weight-params').hidden = method !== 'weighted_sum';
   $('epsilon-params').hidden = method !== 'epsilon';
   $('epsilon-hint').textContent = !$('coverage-quality-enabled').checked
     ? '链路质量优化已关闭，保留最大建链时长。'
-    : '可设 0–10%。在时长下限内优选平均质量，每星每日仍须连续达标。';
+    : '可设 0–10%。在总时长下限内优选平均质量，不增加已确定的每日缺口。';
   $('nsga-settings').hidden = !genetic;
   const isMulti = ['pareto_scan', 'nsga2', 'nsga3'].includes(method);
   $('multi-params').hidden = !isMulti;
   if (isMulti) {
     $('multi-title').textContent = method === 'pareto_scan' ? 'ε约束前沿方案' : 'NSGA 前沿';
     $('multi-hint').textContent = method === 'pareto_scan'
-      ? '先固定最大覆盖时长，再对质量和公平性做 ε 网格，数传量作为扫描目标；当前是条件前沿。'
-      : $('link-strategy').value === 'relay'
-        ? '多站接力采用 NSGA 与 CP-SAT 联合求解。'
-        : '固定天线采用独立排程，优先展示总建链时长最长的候选方案。';
+      ? '按 0%、0.5%、1%、2%、5% 扫描允许的总时长损失，在各档调整平均质量和公平性门槛，最大化数传量。'
+      : `独立排程 · 每个个体是一份完整日程，预计评估 ${Number($('nsga-population').value) * Number($('nsga-generations').value)} 个个体。动态重排仍使用原有算法。`;
   }
   renderFrontierOptions();
 }
@@ -161,6 +155,15 @@ function renderFrontierOptions() {
   select.innerHTML = scheduleFrontier.map((plan, index) => {
     const metrics = plan.metrics || {};
     if (plan.model === 'link_coverage') {
+      if (metrics.coverage_weighted_quality != null) {
+        const loss = plan.solver?.epsilon_loss_s ?? 0;
+        const prefix = index === 0 ? '推荐 · ' : '';
+        const delta = loss ? `少 ${coverageDuration(loss)}` : '最长';
+        const label = `${prefix}方案 ${index + 1} · ${coverageDuration(metrics.total_coverage_s)}（${delta}）`
+          + ` · 质量 ${metrics.coverage_weighted_quality.toFixed(4)} · 公平性 ${(100 * metrics.fairness).toFixed(2)}%`
+          + ` · ${metrics.data_volume_gb.toFixed(1)} GB`;
+        return `<option value="${index}">${esc(label)}</option>`;
+      }
       const label = `方案 ${index + 1}：达标 ${metrics.satisfied_satellite_days ?? 0}/${metrics.governed_satellite_days ?? 0} 卫星日 · `
         + `建链 ${coverageDuration(metrics.total_coverage_s)} · 缺口 ${coverageDuration(metrics.total_gap_s)} · `
         + `质量 ${Number(metrics.average_quality || 0).toFixed(3)} · `
@@ -184,20 +187,21 @@ function applyPlanOptimizer(plan) {
   $('schedule-method').value = method;
   if (plan?.model === 'link_coverage') {
     const params = plan.optimizer_parameters || {};
-    const defaults = nsgaDefaults[plan.relay ? 'relay' : 'fixed'];
+    const defaults = { population: 66, generations: 40, epsilon: 0 };
     $('nsga-population').value = Math.max(6, params.population || defaults.population);
     $('nsga-generations').value = Math.max(2, params.generations || defaults.generations);
     $('optimizer-seed').value = params.random_seed ?? 13;
     $('schedule-epsilon').value = method === 'epsilon'
-      ? Number((100 * (params.epsilon ?? plan.epsilon ?? 0)).toFixed(1)) : 0;
+      ? Number((100 * (params.epsilon ?? plan.epsilon ?? 0)).toFixed(1)) : defaults.epsilon;
     if (method === 'weighted_sum') setCoverageWeights(plan.optimization_weights || params.weights);
     $('max-solver-seconds').value = Number(plan.max_solver_seconds || plan.optimizer_parameters?.max_solver_seconds || 60);
     $('coverage-quality-enabled').checked = plan.quality_enabled !== false;
     $('coverage-fairness-enabled').checked = plan.fairness_enabled !== false;
     $('coverage-high-elevation').checked = plan.high_elevation_enabled !== false;
     $('coverage-continuity-enabled').checked = plan.continuity_enabled !== false;
-    $('link-strategy').value = plan.relay ? 'relay' : 'fixed';
-    $(plan.relay ? 'relay-dwell' : 'min-station-dwell').value = (plan.min_station_dwell_s ?? 300) / 60;
+    $('link-strategy').value = plan.link_strategy || (plan.relay ? 'relay' : 'fixed');
+    $('relay-gain').value = plan.link_strategy === 'auto' ? (plan.relay_gain_s ?? 900) / 60 : 15;
+    $(replanPolicyOf(plan) === 'fixed' ? 'min-station-dwell' : 'relay-dwell').value = (plan.min_station_dwell_s ?? 300) / 60;
     if (plan.relay) {
       $('relay-limit').value = plan.relay.max_per_link;
       $('relay-overlap').value = plan.relay.overlap_s;
@@ -230,7 +234,7 @@ function setScheduleReadOnly(readOnly, detail = null) {
     'generate-schedule', 'schedule-weather', 'schedule-method', 'schedule-date',
     'schedule-hours', 'weight-priority', 'weight-completion', 'weight-data',
     'weight-station', 'weight-switch', 'schedule-epsilon', 'weather-view',
-    'link-strategy', 'relay-dwell', 'relay-limit', 'relay-overlap',
+    'link-strategy', 'relay-dwell', 'relay-limit', 'relay-overlap', 'relay-gain',
     'weather-update', 'min-station-dwell', 'max-station-switches',
     'nsga-population', 'nsga-generations', 'optimizer-seed', 'max-solver-seconds',
   ];
@@ -271,23 +275,17 @@ async function exitHistoryView() {
 }
 
 function syncRelaySettings() {
-  const enabled = $('link-strategy').value === 'relay';
+  const enabled = $('link-strategy').value !== 'fixed';
+  const auto = $('link-strategy').value === 'auto';
+  $('relay-gain-field').hidden = !auto;
+  $('relay-hint').textContent = (auto ? '补足每日需求优先，额外时长按每次接力的期望增益折算。' : '允许各路独立交接，不扣减接力收益。')
+    + '新站先建链，稳定后旧站拆链，重叠只计一次。需支持并行接收。';
   $('relay-settings').hidden = !enabled;
   $('fixed-dwell-field').hidden = enabled;
   $('fixed-contact-hint').hidden = enabled;
 }
 
-$('link-strategy').addEventListener('change', () => {
-  const strategy = $('link-strategy').value;
-  const previous = nsgaDefaults[strategy === 'relay' ? 'fixed' : 'relay'];
-  if (Number($('nsga-population').value) === previous.population
-      && Number($('nsga-generations').value) === previous.generations) {
-    $('nsga-population').value = nsgaDefaults[strategy].population;
-    $('nsga-generations').value = nsgaDefaults[strategy].generations;
-  }
-  syncRelaySettings();
-  renderMethodParams();
-});
+$('link-strategy').addEventListener('change', syncRelaySettings);
 
 function renderMode() {
   const weather = $('schedule-weather').checked;
@@ -299,19 +297,21 @@ function renderMode() {
       : '几何调度 · 按 60 秒时间片、2Ka+1S 信号需求和每日最低建链时长分配资源。';
     text += ` 当前方法：${methodLabel(method)}。`;
     text += ` 当前计划：达标 ${metrics.satisfied_satellite_days ?? 0}/${metrics.governed_satellite_days ?? 0} 个卫星日，`
-      + `有效建链 ${coverageDuration(metrics.total_coverage_s)}，平均质量 ${Number(metrics.average_quality || 0).toFixed(3)}，`
+      + `有效建链 ${coverageDuration(metrics.total_coverage_s)}，平均质量 ${Number(metrics.coverage_weighted_quality ?? metrics.average_quality ?? 0).toFixed(4)}，`
       + `最长连续 ${coverageDuration(metrics.longest_chain_s || 0)}。`;
     if (Number(metrics.total_gap_s || 0) > 0) {
       text += ` 仍有 ${coverageDuration(metrics.total_gap_s)} 建链缺口。`;
     }
     const duration = schedulePlan?.solver?.phases?.find(item => item.objective === 'coverage');
     if (schedulePlan?.single_daily_contact) {
-      text += ' 每星每日只排一段，连续至少 4 小时。';
+      text += ' 每星每日最多一段，始终保持 2Ka + 1S。';
+      if (schedulePlan.partial) text += ' 部分需求未达标，已保留可用时段。';
       if (schedulePlan.relay) {
-        text += ` 当前计划启用无缝接力，共 ${metrics.relay_count || 0} 路次。`;
+        const label = replanPolicyOf(schedulePlan) === 'fixed' ? '固定天线（保留已锁定交接）' : replanPolicyNames[replanPolicyOf(schedulePlan)];
+        text += ` ${label}，共 ${metrics.relay_count || 0} 路次。`;
         if (schedulePlan.solver?.relay_fallback) text += ' 接力搜索未改善基线，保留固定方案。';
       }
-      if (duration?.status === 'OPTIMAL' && !schedulePlan.relay && !schedulePlan.replan && !schedulePlan.solver.epsilon_loss_s) text += ' 总时长已达到模型上限。';
+      if (duration?.status === 'OPTIMAL' && !schedulePlan.partial && !schedulePlan.relay && !schedulePlan.replan && !schedulePlan.solver.epsilon_loss_s) text += ' 总时长已达到模型上限。';
     } else if (schedulePlan) {
       const split = schedulePlan.hours === 24
         ? (schedulePlan.satellites || []).filter(sat => sat.chain_count > 1).map(sat => sat.satellite_code)
@@ -320,10 +320,22 @@ function renderMode() {
         ? `旧计划中 ${split.join('、')} 存在分段，未满足全程连续要求。`
         : '此计划未强制每日单段。') + text;
     }
-    if (schedulePlan?.solver?.phases?.some(item => item.objective === 'interval_seed')) {
+    if (schedulePlan?.solver?.timeout_witness) {
+      text += ' 区间求解达到时限，已保留通过校验的路径排程，未完成后续优化。';
+    } else if (schedulePlan?.solver?.phases?.some(item => item.objective === 'interval_seed')) {
       text += ' 后续优化超时，已保留通过完整约束校验的可行计划。';
     } else if (schedulePlan?.solver?.status === 'FEASIBLE') {
       text += ' 方案可行，部分优化目标尚未证明最优。';
+    }
+    const evolution = schedulePlan?.solver?.evolution;
+    if (evolution) {
+      text += ` 已完成 ${evolution.completed_generations}/${evolution.generations} 代，实际评估 ${evolution.evaluations} 个个体。`;
+      if (!evolution.completed) text += ' 进化提前结束，已保留可行结果。';
+    }
+    const scan = schedulePlan?.solver?.pareto_summary;
+    if (method === 'pareto_scan' && scan?.layers) {
+      text += ` 时长基准 ${coverageDuration(scan.coverage_reference_s)}，本方案少 ${coverageDuration(schedulePlan.solver.epsilon_loss_s || 0)}。`;
+      text += ` 找到 ${scan.frontier} 份非支配方案，展示 ${scan.displayed} 份。`;
     }
     if (method === 'epsilon' && duration?.epsilon_target != null) {
       text += ` 总时长下限 ${coverageDuration(duration.epsilon_target)}，比时长基准少 ${coverageDuration(schedulePlan.solver.epsilon_loss_s || 0)}。`;
@@ -349,9 +361,11 @@ function renderMode() {
   } else if (selectedMethod === 'epsilon') {
     text += ` 当前方法：ε 约束（允许数据损失 ${epsilonPercent}%）。`;
   } else if (selectedMethod === 'pareto_scan') {
-    text += ' 当前方法：ε约束前沿（固定覆盖，质量/公平性阈值扫描，数传量最大化）。';
-  } else if (['nsga2', 'nsga3'].includes(selectedMethod)) {
-    text += ` 当前方法：${methodLabel(selectedMethod)}。`;
+    text += ' 当前方法：ε约束前沿（分档调整时长、平均质量和公平性下限，最大化数传量）。';
+  } else if (selectedMethod === 'nsga2') {
+    text += ' 当前方法：NSGA-II（24h固定接收为排程基因直排；接力/多日回退偏好权重）。';
+  } else if (selectedMethod === 'nsga3') {
+    text += ' 当前方法：NSGA-III（24h固定接收为排程基因直排；接力/多日回退偏好权重）。';
   } else {
     text += weather ? ' 词典序优先保证 P1、总任务数和有效数据量。'
       : ' 当前方法：词典序（高优 → 总任务 → 换站最少 → 数据 → 少站点）。';
@@ -478,6 +492,7 @@ function renderScheduleTable() {
 }
 
 function coverageFailureReason(row, plan = schedulePlan) {
+  if (row.reason) return row.reason;
   if (row.no_opportunity) return '无几何机会';
   if (row.geometry_opportunity_s < row.required_s) return '几何窗口不足';
   if (plan?.weather_enabled && row.geometry_opportunity_s > row.opportunity_s) {
@@ -569,6 +584,15 @@ function renderCoverageTable() {
       rows,
       '本次没有建链时段',
     );
+  } else if (key === 'handoffs') {
+    const stamp = value => new Date(Date.parse(value)+28800000).toISOString().slice(5,19).replace('T',' ');
+    const rows = (schedulePlan?.relay_events || []).map(e => [
+      esc(e.satellite_code), esc(e.band), esc(e.from_code)+' → '+esc(e.to_code),
+      stamp(e.setup_utc), stamp(e.ready_utc), stamp(e.switch_utc), stamp(e.release_utc), e.overlap_s+' 秒',
+    ]);
+    $('schedule-sheet').innerHTML = table(
+      ['卫星','频段','原天线 → 新天线','开始建链（北京）','双站接收','主链切换','拆链完成','稳定重叠'],
+      rows, '当前方案未发生接力');
   } else if (key === 'errors') {
     const rows = (schedulePlan?.unmet || []).map((row) => [
       esc(row.satellite_code),
@@ -576,10 +600,12 @@ function renderCoverageTable() {
       coverageDuration(row.required_s),
       coverageDuration(row.coverage_s),
       coverageDuration(row.gap_s),
-      esc(coverageFailureReason(row, result.plan)),
+      coverageDuration(row.high_elevation_gap_s),
+      row.continuous_upper_s == null ? '—' : coverageDuration(row.continuous_upper_s),
+      '<span class="gap-reason">'+esc(coverageFailureReason(row))+'</span>',
     ]);
     $('schedule-sheet').innerHTML = table(
-      ['卫星', '日期', '最低需求', '预计建链', '缺口', '主要限制'],
+      ['卫星', '日期', '每日需求', '连续建链', '时长缺口', '高仰角缺口', '连续窗口上界', '主要限制'],
       rows,
       '全部卫星每日最低建链需求均已达标',
     );
@@ -589,6 +615,20 @@ function renderCoverageTable() {
 function renderScheduleAnomaly() {
   const node = $('schedule-anomaly');
   if (!node) return;
+  const unmet = schedulePlan?.unmet || [];
+  node.classList.toggle('partial-service', !!unmet.length);
+  if (unmet.length) {
+    const metrics = schedulePlan.metrics || {};
+    const note = metrics.total_high_elevation_gap_s ? ' · 高仰角缺口 '+coverageDuration(metrics.total_high_elevation_gap_s) : '';
+    node.hidden = false;
+    node.innerHTML = `<strong>${unmet.length} 个卫星日未达标</strong><span>建链缺口 ${coverageDuration(metrics.total_gap_s)}${note}</span>
+      <button type="button">查看缺口与原因 →</button>`;
+    node.querySelector('button').onclick = () => {
+      $('schedule-tabs').querySelector('[data-value="errors"]').click();
+      $('schedule-tabs').scrollIntoView({block:'start'});
+    };
+    return;
+  }
   const errors = schedulePlan?.errors ?? [];
   node.hidden = errors.length === 0;
   node.textContent = errors.length
@@ -706,7 +746,16 @@ function setScheduleTabLabels(coverageModel) {
       assigned: '已排任务', pending: '未排任务', errors: '异常任务',
       outages: '维护区间', conflict: '冲突提示',
     };
+  $('handoff-legend').hidden = !schedulePlan?.relay_events?.length;
   for (const button of $('schedule-tabs').querySelectorAll('button[data-value]')) {
+    if (button.dataset.value === 'handoffs') {
+      button.hidden = !coverageModel;
+      button.textContent = '接力明细 · ' + (schedulePlan?.relay_events?.length || 0);
+    }
+    if (coverageModel && button.dataset.value === 'errors') {
+      button.textContent = '未达标卫星 · ' + (schedulePlan?.unmet?.length || 0);
+      continue;
+    }
     if (labels[button.dataset.value]) button.textContent = labels[button.dataset.value];
   }
 }
@@ -872,14 +921,15 @@ function coverageSummary(plan) {
   if (!node) return;
   node.hidden = false;
   const metrics = plan.metrics || {};
-  const averageQuality = Number(metrics.average_quality);
+  const averageQuality = Number(metrics.coverage_weighted_quality ?? metrics.average_quality);
   node.innerHTML = [
     ['达标卫星日', `${metrics.satisfied_satellite_days ?? 0}/${metrics.governed_satellite_days ?? 0}`, '按北京时间自然日'],
     ['累计有效建链', coverageDuration(metrics.total_coverage_s), '卫星维度并集计时'],
     ['连续最低需求达标', metrics.continuity_required_days ? `${metrics.continuity_satisfied_days ?? 0}/${metrics.continuity_required_days}` : '未启用', '每星每天至少一段满足最低时长'],
     ['最长连续建链', coverageDuration(metrics.longest_chain_s || 0), '取各卫星最长连续段'],
     ['平均连续建链', coverageDuration(metrics.average_chain_s || 0), '按建链次数平均'],
-    ['平均链路质量', Number.isFinite(averageQuality) ? averageQuality.toFixed(3) : '—', 'Ka 余量 / 仰角 / 速率'],
+    ['平均链路质量', Number.isFinite(averageQuality) ? averageQuality.toFixed(4) : '—',
+      metrics.coverage_weighted_quality != null ? '按有效建链分钟加权' : 'Ka 余量 / 仰角 / 速率'],
     ['预计数传总量', `${Number(metrics.data_volume_gb || 0).toFixed(1)} GB`, '仅有效 Ka 链路累计'],
   ].map(([label, value, note]) => `
     <article class="summary-card accent-blue">
@@ -1520,11 +1570,13 @@ function renderCoverageReplanTable() {
       esc(row.satellite_code),
       row.date,
       coverageDuration(row.required_s),
+      coverageDuration(row.coverage_s),
       coverageDuration(row.gap_s),
-      esc(coverageFailureReason(row)),
+      coverageDuration(row.high_elevation_gap_s),
+      esc(coverageFailureReason(row,plan)),
     ]);
     $('replan-sheet').innerHTML = table(
-      ['卫星', '日期', '最低需求', '缺口', '主要限制'],
+      ['卫星', '日期', '最低需求', '已排时长', '缺口', '高仰角缺口', '主要限制'],
       rows,
       '没有未达标卫星日',
     );
@@ -1644,6 +1696,10 @@ function weatherSnapshotHours() {
   return Object.fromEntries(stations.map((station) => [station.id, station.records || []]));
 }
 
+function isManualWeatherRow(row, field) {
+  return ((row?.sources || {})[field] === 'replan-event');
+}
+
 function gustThresholdForStation(stationId) {
   const antennas = (replanParent?.resource_snapshot?.antennas || []).filter(
     (antenna) => antenna.station_id === stationId && antenna.enabled !== false,
@@ -1673,7 +1729,8 @@ function detectWeatherEvent(kind) {
     if (station && station.enabled === false) continue;
     const threshold = kind === 'gust' ? gustThresholdForStation(stationId) : rainThreshold;
     for (const row of rows || []) {
-        const value = Number(row[field]);
+      if (isManualWeatherRow(row, field)) continue;
+      const value = Number(row[field]);
       if (!Number.isFinite(value) || value <= 0) continue;
       const rawStart = Date.parse(row.start_utc);
       const rawEnd = Date.parse(row.end_utc);
@@ -1727,6 +1784,11 @@ function detectStrongWeatherEvents() {
       const sorted = [...(rows || [])].sort((left, right) =>
         Date.parse(left.start_utc) - Date.parse(right.start_utc));
       for (const row of sorted) {
+        if (isManualWeatherRow(row, field)) {
+          if (active) events.push(active);
+          active = null;
+          continue;
+        }
         const value = Number(row[field]);
         const rawStart = Date.parse(row.start_utc);
         const rawEnd = Date.parse(row.end_utc);
@@ -1838,7 +1900,6 @@ function addWeatherEventToQueue(candidate) {
       end_utc: endUtc,
     },
     label: `自动识别·${label} · ${candidate.stationName} · ${candidate.value} ${unit}`,
-    status: 'pending',
   });
   return true;
 }
@@ -1854,11 +1915,8 @@ function autoDetectStrongWeather() {
     return;
   }
   if (detectedEvents.length && !events.length) {
-    const pendingCount = eventQueue.filter((item) => item.status !== 'executed').length;
-    const executedCount = eventQueue.length - pendingCount;
     hint.hidden = false;
-    hint.textContent = `检测到 ${detectedEvents.length} 个强天气事件，均已在待执行队列、已执行记录中，或此前已被手动移除；`
-      + `没有新增事件。当前待执行 ${pendingCount} 个、已执行 ${executedCount} 个。`;
+    hint.textContent = '检测到的强天气事件都已在队列中，或此前已被手动移除；没有新增事件。';
     return;
   }
   let added = 0;
@@ -1868,10 +1926,8 @@ function autoDetectStrongWeather() {
   saveEventQueue();
   renderEventQueue();
   hint.hidden = false;
-  const pendingCount = eventQueue.filter((item) => item.status !== 'executed').length;
-  const executedCount = eventQueue.length - pendingCount;
   hint.textContent = `共识别到 ${detectedEvents.length} 个强天气事件，`
-    + `新增入队 ${added} 个，当前待执行 ${pendingCount} 个、已执行 ${executedCount} 个；`
+    + `新增入队 ${added} 个，当前事件队列共 ${eventQueue.length} 个；`
     + '点击“执行队列”可依次重排。';
   window.SatOps.setStatus('replan', 'saved', `识别到 ${detectedEvents.length} 个强天气事件`);
 }
@@ -1886,11 +1942,12 @@ function initializeFreeze() {
     return;
   }
   const eventStart = Date.parse(utcFromLocalInput($('event-start').value));
-  field.min = localInputFromMs(bounds.start);
+  const earliest = Math.max(bounds.start, Date.parse(replanParent?.plan?.frozen?.cutoff_utc) || bounds.start);
+  field.min = localInputFromMs(earliest);
   field.max = localInputFromMs(bounds.end - 60000);
   actualTimeMs = Number.isFinite(eventStart)
-    ? Math.max(bounds.start, Math.min(eventStart, bounds.end - 60000))
-    : bounds.start;
+    ? Math.max(earliest, Math.min(eventStart, bounds.end - 60000))
+    : earliest;
   field.value = localInputFromMs(actualTimeMs);
 }
 
@@ -1949,6 +2006,79 @@ function setReplanTimes(reset = true) {
   $('event-start').value = localInputFromMs(eventStart);
   $('event-end').value = localInputFromMs(eventEnd);
   $('event-end').min = $('event-start').value;
+}
+
+const replanPolicyNames = {fixed:'固定天线',auto:'必要时接力',relay:'自由接力'};
+function replanPolicyOf(plan) {
+  return plan?.link_strategy || plan?.relay?.strategy || (plan?.relay ? 'relay' : 'fixed');
+}
+
+function updateReplanPolicy(reset = false) {
+  const p = replanParent?.plan;
+  const select = $('replan-link-strategy');
+  const prior = replanPolicyOf(p);
+  const daily = p?.model === 'link_coverage' && [24,48,72].includes(p.hours)
+    && beijing(Date.parse(p.start_utc)).endsWith('00:00');
+  select.disabled = !daily || replanBusy;
+  select.options[0].textContent = daily ? '继承原计划 · '+replanPolicyNames[prior] : '继承原计划';
+  if (reset || !daily) {
+    select.value = '';
+    $('replan-dwell').value = Math.ceil((p?.min_station_dwell_s ?? 1800)/60);
+    $('replan-limit').value = prior==='fixed' ? 2 : (p?.relay?.max_per_link ?? 2);
+    $('replan-overlap').value = Math.ceil((p?.relay?.overlap_s ?? 60)/60)*60;
+    $('replan-gain').value = prior==='auto' ? Math.ceil((p?.relay_gain_s ?? 900)/60) : 15;
+    $('replan-switches').value = p?.max_station_switches_per_satellite_day===null ? '' :
+      (p?.max_station_switches_per_satellite_day ?? 4);
+  }
+  const strategy = select.value || prior;
+  const fixed = strategy==='fixed';
+  const details = $('replan-policy-details');
+  details.hidden = !daily || !select.value;
+  details.querySelector('summary').textContent = fixed ? '驻留参数' : '接力与驻留参数';
+  for (const key of ['limit','overlap','switches','gain']) {
+    $('replan-'+key).closest('label').hidden = fixed || (key==='gain' && strategy!=='auto');
+  }
+  $('replan-policy-note').textContent = !daily
+    ? (p ? '仅北京时间零点起的 24、48、72 小时建链计划可切换策略。' : '选择原计划后可单独调整本次重排策略。')
+    : ({fixed:'可调整时段禁止新增接力。',auto:'优先补足建链缺口，额外时长按每次接力的期望增益折算。',
+        relay:'允许 Ka、S 独立先建后拆，受接力次数和驻留时间限制。'})[strategy]
+      + (p.allow_cross_station===false && !fixed ? '原计划未允许跨站联合接收。' : '');
+  const lead = $('replan-lead-note');
+  const weather = ['rain','gust'].includes($('event-kind').value);
+  const start = $('event-start').value, cut = $('freeze-time').value;
+  lead.hidden = !daily || !weather || fixed || !start || !cut;
+  if (!lead.hidden) {
+    const seconds = (Date.parse(utcFromLocalInput(start))-Date.parse(utcFromLocalInput(cut)))/1000;
+    const overlap = select.value ? Number($('replan-overlap').value) : p.relay?.overlap_s || 60;
+    const need = Math.ceil(overlap/60) + Math.max(0,...(p.satellites||[]).map(s=>
+      Math.ceil((s.link_setup_s||0)/60)+Math.ceil((s.link_teardown_s||0)/60)));
+    lead.hidden = seconds >= need*60;
+    lead.textContent = '冻结截止距离天气事件不足 '+need+' 分钟，部分链路可能来不及先建后拆。若已有预报，可将冻结截止提前到尚未执行的时刻。';
+  }
+}
+
+function replanPolicyPayload() {
+  const strategy = $('replan-link-strategy').value;
+  if (!strategy) return {};
+  for (const field of $('replan-policy-details').querySelectorAll('input')) {
+    if (!field.closest('label').hidden && !field.checkValidity()) {
+      $('replan-policy-details').open = true;
+      field.reportValidity();
+      throw new Error('请检查重排接力与驻留参数。');
+    }
+  }
+  const policy = {link_strategy:strategy,min_station_dwell_s:Number($('replan-dwell').value)*60};
+  if (strategy!=='fixed') {
+    policy.relay = {max_per_link:Number($('replan-limit').value),overlap_s:Number($('replan-overlap').value)};
+    policy.max_station_switches_per_satellite_day = $('replan-switches').value==='' ? null : Number($('replan-switches').value);
+    if (strategy==='auto') policy.relay_gain_s = Number($('replan-gain').value)*60;
+  }
+  return policy;
+}
+
+$('replan-link-strategy').addEventListener('change',()=>updateReplanPolicy());
+for (const id of ['event-kind','event-start','freeze-time','replan-overlap']) {
+  $(id).addEventListener('input',()=>updateReplanPolicy());
 }
 
 function applyReplanParent(detail, resetTimes = true, preserveOriginal = false) {
@@ -2015,6 +2145,7 @@ function applyReplanParent(detail, resetTimes = true, preserveOriginal = false) 
     $('replan-parent-label').textContent = '';
     initializeFreeze();
   }
+  updateReplanPolicy(true);
   $('execute-replan-btn').disabled = !detail || !detail.plan;
   $('replan-result').hidden = true;
   $('replan-result').innerHTML = '';
@@ -2057,7 +2188,7 @@ async function loadReplanParent(planId, resetTimes = true, preserveOriginal = fa
 function appendReplanSettings(detail) {
   const params = detail.plan?.optimizer_parameters;
   if (!params || detail.plan.model !== 'link_coverage') return;
-  if (detail.plan.relay) $('replan-parent-label').textContent += ` · 无缝接力 · 重叠 ${detail.plan.relay.overlap_s} 秒`;
+  $('replan-parent-label').textContent += ' · '+replanPolicyNames[replanPolicyOf(detail.plan)];
   const settings = params.population ? ` · ${params.population} 个体 × ${params.generations} 代`
     : params.method === 'epsilon' ? ` · ε ${Number((100 * (params.epsilon || 0)).toFixed(1))}%` : '';
   $('replan-parent-label').textContent += ` · ${methodLabel(params.method || detail.plan.method)}${settings}`;
@@ -2079,6 +2210,12 @@ function updateReplanParentIdentity(detail) {
     })}`
     : '';
   appendReplanSettings(detail);
+  const cutoff = Date.parse(detail.plan?.frozen?.cutoff_utc);
+  if (Number.isFinite(cutoff)) {
+    const field = $('freeze-time');
+    field.min = localInputFromMs(cutoff);
+    if (!field.value || field.value < field.min) field.value = field.min;
+  }
   $('execute-replan-btn').disabled = !detail.plan;
 }
 
@@ -2097,7 +2234,11 @@ function renderReplanOutcome() {
   const metrics = plan?.metrics || {};
   if (plan?.model === 'link_coverage') {
     const parts = [];
-    if (plan.relay) parts.push(`无缝接力 ${metrics.relay_count ?? 0} 路次`);
+    if (plan.link_strategy || plan.relay) {
+      const kept = plan.retained_relay_events?.length || 0;
+      parts.push(`${replanPolicyNames[replanPolicyOf(plan)]} · 锁定接力 ${kept} 路次 · 重排接力 ${Math.max(0,(metrics.relay_count||0)-kept)} 路次`);
+    }
+    if (plan.partial) parts.push('已保留可执行时段，详情见“未达标”。');
     if (history) {
       parts.push(`<strong>已生成 V${history.version} ${esc(history.name)}</strong>`);
     }
@@ -2269,12 +2410,7 @@ function loadPersistedEventQueue() {
   try {
     const items = JSON.parse(localStorage.getItem(key) || '[]');
     if (!Array.isArray(items)) return [];
-    return items
-      .filter((item) => item && item.id && item.label && item.event)
-      .map((item) => ({
-        ...item,
-        status: item.status === 'executed' ? 'executed' : 'pending',
-      }));
+    return items.filter((item) => item && item.id && item.label && item.event);
   } catch (error) {
     return [];
   }
@@ -2395,33 +2531,20 @@ function renderEventQueue() {
   const execute = $('execute-queue-btn');
   if (!list || !count || !execute) return;
   const auto = isAutoEventMode();
-  const sortByStart = (left, right) =>
-    Date.parse(left.event.start_utc) - Date.parse(right.event.start_utc);
-  const pending = eventQueue
-    .filter((item) => item.status !== 'executed')
-    .sort(sortByStart);
-  const executed = eventQueue
-    .filter((item) => item.status === 'executed')
-    .sort(sortByStart);
-  count.textContent = `待执行 ${pending.length} · 已执行 ${executed.length}`;
+  eventQueue.sort((a, b) => Date.parse(a.event.start_utc) - Date.parse(b.event.start_utc));
+  count.textContent = `已添加事件 ${eventQueue.length}`;
   $('add-event-btn').textContent = editingQueueId ? '保存修改' : '＋ 添加事件';
   $('add-event-btn').hidden = auto;
   $('cancel-edit-btn').hidden = auto || !editingQueueId;
-  const itemHtml = (item, done) => `<div class="event-queue-item${done ? ' executed' : ''}">
+  list.innerHTML = eventQueue.length
+    ? eventQueue.map((item) => `<div class="event-queue-item">
         <strong>${esc(item.label)}</strong>
-        <small>${beijing(Date.parse(item.event.start_utc))} – ${beijing(Date.parse(item.event.end_utc)).slice(5)}${done && item.version ? ` · V${esc(item.version)} 已生成` : ''}</small>
-        ${done
-          ? '<span class="queue-status">已执行</span>'
-          : (auto ? '' : `<button class="text-btn" type="button" data-queue-edit="${esc(item.id)}">编辑</button>`)}
+        <small>${beijing(Date.parse(item.event.start_utc))} – ${beijing(Date.parse(item.event.end_utc)).slice(5)}</small>
+        ${auto ? '' : `<button class="text-btn" type="button" data-queue-edit="${esc(item.id)}">编辑</button>`}
         <button class="text-btn danger" type="button" data-queue-remove="${esc(item.id)}">移除</button>
-      </div>`;
-  list.innerHTML = (pending.length || executed.length)
-    ? [
-      ...pending.map((item) => itemHtml(item, false)),
-      ...executed.map((item) => itemHtml(item, true)),
-    ].join('')
+      </div>`).join('')
     : '<span class="event-queue-empty">尚未添加事件</span>';
-  execute.disabled = !pending.length || !replanParent || replanBusy;
+  execute.disabled = !eventQueue.length || !replanParent || replanBusy;
 }
 
 function addCurrentEventToQueue() {
@@ -2450,7 +2573,6 @@ function addCurrentEventToQueue() {
       id: `queue-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
       event,
       label,
-      status: 'pending',
     });
   }
   saveEventQueue();
@@ -2460,19 +2582,15 @@ function addCurrentEventToQueue() {
 
 async function executeQueue() {
   if (!replanParent || replanBusy || !eventQueue.length) return;
-  const queue = eventQueue
-    .filter((item) => item.status !== 'executed')
-    .sort((left, right) =>
-      Date.parse(left.event.start_utc) - Date.parse(right.event.start_utc));
-  if (!queue.length) return;
+  const queue = [...eventQueue];
   for (const item of queue) {
-    if (!eventQueue.some((queued) => queued.id === item.id && queued.status !== 'executed')) continue;
+    if (!eventQueue.some((queued) => queued.id === item.id)) continue;
     lastReplanQueueId = item.id;
     await executeReplan('local', item.event);
-    if (!eventQueue.some((queued) => queued.id === item.id && queued.status === 'executed')) break;
+    if (!replanResult || !replanResult.history) break;
   }
   renderEventQueue();
-  if (!eventQueue.some((item) => item.status !== 'executed') && replanResult?.history) {
+  if (!eventQueue.length && replanResult?.history) {
     window.SatOps.setStatus('replan', 'saved', `队列完成 V${replanResult.history.version}`);
   }
 }
@@ -2518,11 +2636,19 @@ async function executeReplan(scope = 'local', eventOverride = null) {
   button.disabled = true;
   window.SatOps.setStatus('replan', 'saving', '重排中');
   try {
-    if (replanParent?.plan?.relay) {
+    const policy = replanPolicyPayload();
+    if (replanParent?.plan?.relay || policy.link_strategy) {
       const rules = await read('/schedule/coverage-rules');
-      if (!rules.relay_interval) throw new Error('当前服务不支持重排接力计划，请使用新版服务。');
+      if (!rules.replan_link_strategy) {
+        errorNode.hidden = false;
+        errorNode.innerHTML = '当前后台未加载重排策略。请在 <a href="http://127.0.0.1:8132/#/replan">新版动态重排</a> 中选择原计划。';
+        window.SatOps.setStatus('replan','error','后台版本较旧');
+        return;
+      }
     }
+    $('replan-link-strategy').disabled = true;
     const result = await write('/replan/execute', {
+      ...policy,
       parent_plan_id: replanParent.id,
       compact_response: true,
       event,
@@ -2540,14 +2666,8 @@ async function executeReplan(scope = 'local', eventOverride = null) {
     renderReplanOutcome();
     renderPreview();
     renderReplanTable();
-    if (lastReplanQueueId) {
-      const completed = eventQueue.find((item) => item.id === lastReplanQueueId);
-      if (result.history && completed) {
-        completed.status = 'executed';
-        completed.plan_id = result.history.plan_id;
-        completed.version = result.history.version;
-        completed.executed_at = new Date().toISOString();
-      }
+    if (result.history && lastReplanQueueId) {
+      eventQueue = eventQueue.filter((item) => item.id !== lastReplanQueueId);
       lastReplanQueueId = null;
       saveEventQueue();
       renderEventQueue();
@@ -2557,10 +2677,7 @@ async function executeReplan(scope = 'local', eventOverride = null) {
       const nextParent = result.next_parent
         ? { ...result.next_parent, plan: result.plan, weather_snapshot: result.plan.weather }
         : await read(`/schedule/history/${encodeURIComponent(result.history.plan_id)}`).catch(() => null);
-      if (nextParent) {
-        updateReplanParentIdentity(nextParent);
-        saveEventQueue();
-      }
+      if (nextParent) updateReplanParentIdentity(nextParent);
     }
   } catch (error) {
     errorNode.hidden = false;
@@ -2568,6 +2685,7 @@ async function executeReplan(scope = 'local', eventOverride = null) {
     window.SatOps.setStatus('replan', 'error', '重排失败');
   } finally {
     replanBusy = false;
+    updateReplanPolicy();
     button.disabled = !replanParent;
     button.innerHTML = original;
   }
@@ -2618,7 +2736,8 @@ async function loadResources(page) {
         applyReplanParent(replanParent, false);
       } else {
         const storedParent = sessionStorage.getItem('satops:replan-parent');
-        if (storedParent) loadReplanParent(storedParent, false, true);
+        updateReplanPolicy(true);
+        if (storedParent) loadReplanParent(storedParent, true, true);
       }
     }
     window.SatOps.setStatus(page, 'saved', '资源已加载');
@@ -2661,8 +2780,10 @@ async function generateSchedule() {
       if (!$(id).reportValidity()) return;
     }
   }
-  const relay = $('link-strategy').value === 'relay';
+  const strategy = $('link-strategy').value;
+  const relay = strategy !== 'fixed';
   const fields = relay ? ['relay-limit', 'relay-dwell', 'relay-overlap'] : ['min-station-dwell'];
+  if (strategy === 'auto') fields.push('relay-gain');
   for (const id of [...fields, 'max-station-switches', 'max-solver-seconds']) {
     if (!$(id).checkValidity()) {
       $('schedule-advanced').open = true;
@@ -2696,14 +2817,16 @@ async function generateSchedule() {
       throw new Error('当前调度服务仍为旧版本，可能把超过 4 小时的部分拆开。请使用新版服务或重启后端，再生成计划。');
     }
     const features = rules.ok ? await rules.json() : {};
-    if (!relay && ['nsga2', 'nsga3'].includes(method)) {
-      if (!features.direct_nsga_hours?.includes(Number(span.hours))) {
-        throw new Error('此服务尚未加载独立 NSGA，请使用更新后的调度服务。');
-      }
-      if (!$('coverage-quality-enabled').checked && !$('coverage-fairness-enabled').checked) {
-        $('schedule-advanced').open = true;
-        throw new Error('独立 NSGA 至少需要两个目标。请开启链路质量优化或资源均衡优化。');
-      }
+    if (method === 'pareto_scan' && !features.pareto_duration_layers && location.port === '8129'
+        && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+      errorNode.hidden = false;
+      errorNode.innerHTML = '当前服务只生成固定时长结果。需要五档前沿时，请使用 <a href="http://127.0.0.1:8130/#/schedule">新版智能调度</a>。';
+    }
+    if (!features.relay_paths && (strategy === 'auto' || (relay && ['nsga2','nsga3'].includes(method)))) {
+      errorNode.hidden = false;
+      errorNode.innerHTML = '当前后台尚未加载接力路径和缺口优化。请使用 <a href="http://127.0.0.1:8131/#/schedule">新版智能调度</a>。';
+      window.SatOps.setStatus('schedule','error','服务版本较旧');
+      return;
     }
     if (relay && !features.relay_interval) throw new Error('当前后端尚未启用接力调度，请打开已更新的服务。');
     if (!features.single_daily_contact) {
@@ -2730,6 +2853,8 @@ async function generateSchedule() {
       high_elevation_enabled: $('coverage-high-elevation').checked,
       continuity_enabled: $('coverage-continuity-enabled').checked,
       continuous_daily_requirement: true,
+      link_strategy: strategy,
+      relay_gain_s: strategy === 'auto' ? Number($('relay-gain').value)*60 : 0,
       relay: relay ? { max_per_link: Number($('relay-limit').value), overlap_s: Number($('relay-overlap').value) } : null,
       min_station_dwell_s: Math.round(Number($(relay ? 'relay-dwell' : 'min-station-dwell').value) * 60),
       allow_cross_station: $('coverage-cross-station').checked,
@@ -2747,7 +2872,7 @@ async function generateSchedule() {
     renderMode();
     renderSchedule();
     const elapsed = ((performance.now() - generationStarted) / 1000).toFixed(1);
-    window.SatOps.setStatus('schedule', 'saved', `已生成 · ${elapsed} 秒`);
+    window.SatOps.setStatus('schedule', 'saved', `${schedulePlan?.partial ? '已生成 · 部分满足' : '已生成'} · ${elapsed} 秒`);
   } catch (error) {
     errorNode.hidden = false;
     errorNode.textContent = error.message;

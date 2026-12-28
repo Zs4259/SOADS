@@ -5,7 +5,7 @@ handoff but never contributes payload or a second copy of the coverage time.
 """
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import groupby
 from math import ceil
 from time import monotonic
@@ -26,6 +26,8 @@ class Leg:
     first: object
     last: object
     depth: object
+    standby: int = 0
+    dwell: int = 1
     incoming: list = field(default_factory=list)
     outgoing: list = field(default_factory=list)
 
@@ -34,6 +36,27 @@ def runs(times):
     for _, group in groupby(enumerate(sorted(times)), lambda x: x[1] - x[0]):
         values = [t for _, t in group]
         yield values[0], values[-1] + 1
+
+
+def switch_window(left_lo, left_hi, right_lo, right_hi, dwell, overlap):
+    """Bounds for the payload switch. RF availability already includes terminal times."""
+    return (max(left_lo + max(dwell, overlap), right_lo + overlap),
+            min(left_hi, right_hi - dwell))
+
+
+def relay_event(p, start, sid, old_aid, new_aid, band, switch, overlap):
+    def at(seconds):
+        return (start + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+    sat = p.satellite_by_id[sid]
+    old, new = p.antenna_by_id[old_aid], p.antenna_by_id[new_aid]
+    ready = switch - overlap
+    return dict(satellite_id=sat.id, satellite_code=sat.code, band=band,
+                from_antenna_id=old.id, to_antenna_id=new.id,
+                from_code=old.code, to_code=new.code,
+                from_station_id=old.station_id, to_station_id=new.station_id,
+                setup_utc=at(ready-sat.link_setup_s), ready_utc=at(ready),
+                switch_utc=at(switch), release_utc=at(switch+sat.link_teardown_s),
+                overlap_s=overlap)
 
 
 class RelayIntervals:
@@ -46,12 +69,21 @@ class RelayIntervals:
         self.windows, self.receivers, self.bounds, self.upper_by_day = {}, {}, {}, {}
         self.legs, self.edges, self.continuations = defaultdict(list), [], []
         self.resources = defaultdict(list)
+        self.turn_bounds = {}
         self.settings = owner.relay
+        self.partial = owner.best_effort
+        # Multi-day recovery reserves a safe turn envelope up front. An
+        # exact single-day search can refine a lower bound with lazy cuts.
+        self.refine_turns = self.partial and (bool(owner.relay_context) or len(owner.prepared.days)==1)
+        self.active, self.durations = {}, {}
         self.overlap = ceil(self.settings["overlap_s"] / step)
         self.limit = self.settings["max_per_link"]
         self.max_guard = max_guard
         self.dwell = max(1, ceil(owner.min_station_dwell_s / step))
         self.context = owner.relay_context
+        self.pinned_overlap = {(e["satellite_id"],e["to_antenna_id"],e["band"],
+                                int((datetime.fromisoformat(e["switch_utc"])-owner.start).total_seconds()//step)):
+                               ceil(e["overlap_s"]/step) for e in (self.context or {}).get("pinned_events",())}
         p, m = owner.prepared, owner.model
         owner.worst = m.new_constant(1000)
         if owner.fairness_enabled:
@@ -72,7 +104,8 @@ class RelayIntervals:
             m.add_no_overlap([item[-1] for item in items])
         # All active nodes have positive length, so paths cannot contain
         # cycles. A switch contributes one additional receiver acquisition.
-        owner.start_expr = len(self.windows) - sum(self.continuations)
+        owner.start_expr = sum(self.active.values()) - sum(self.continuations)
+        self.transitions = sum(e[2] for e in self.edges)
         owner.antenna_assignment_expr = 3 * owner.start_expr + sum(e[2] for e in self.edges)
 
     def _day(self, owner, sat, day, floor, available):
@@ -81,21 +114,47 @@ class RelayIntervals:
         first, stop = self.bounds[day]
         target = owner.daily_requirements.get(key, max(floor, sat.daily_min_link_s))
         high = owner.high_elevation_requirements.get(key, sat.high_elevation_min_duration_s or 0)
-        minimum = max(self.dwell, ceil(max(target, high, owner.min_link_duration_s) / step))
+        active = m.new_bool_var("") if self.partial else 1
+        self.active[key] = active
+        ctx = self.context or {}
+        locked = sid in ctx.get("locked",())
+        cut = ctx.get("cut",0)
+        old = ctx.get("runs",{}).get(key,{})
+        frozen = ctx.get("pinned_edges",{}).get(key,())
+        # A sudden outage on one active receiver ends the entire three-link
+        # contact. Its companions cannot stay scheduled just to finish dwell.
+        interrupted = self.partial and any(
+            a < cut < b and (sid,aid,band,cut) not in p.options
+            for (aid,band),(a,b) in old.items())
+        initial = min((a for a,b in old.values()),default=None)
+        started = initial is not None and (locked or initial-ceil(sat.link_setup_s/step)<cut)
+        # A newly selected policy applies only to future acquisitions.
+        minimum = (1 if started and self.partial else max(self.dwell,ceil(owner.min_link_duration_s/step)))
+        if not self.partial:
+            minimum = max(minimum, ceil(max(target, high) / step))
         owner.demand[key], owner.high_demand[key] = target, high
         owner.continuity_required_days.add(key)
         owner.continuity_constrained_days.add(key)
-        if stop - first < minimum:
+        lower = 0 if self.partial else minimum
+        if stop - first < lower:
             m.add(False)
-            minimum = stop - first
-        start = m.new_int_var(first, stop - minimum, "")
-        end = m.new_int_var(first + minimum, stop, "")
+            lower = stop - first
+        start = m.new_int_var(first, stop - lower, "")
+        end = m.new_int_var(first + lower, stop, "")
         self.windows[key] = (start, end)
-        duration = m.new_int_var(minimum, stop - first, "")
+        duration = m.new_int_var(lower, stop - first, "")
+        self.durations[key] = duration
         m.add(duration == end - start)
         owner.coverage[key] = duration * step
         owner.coverage_expr += owner.coverage[key]
         owner.gap[key] = 0
+        if self.partial:
+            m.add(duration >= minimum * active)
+            m.add(duration <= (stop - first) * active)
+            m.add(start == first).only_enforce_if(active.Not())
+            gap = m.new_int_var(0, target, "")
+            m.add_max_equality(gap, [0, target - duration * step])
+            owner.gap[key] = gap
         opportunity = p.mode_opportunity.get(key, 0)
         if owner.fairness is not None and opportunity:
             m.add(owner.fairness * opportunity <= duration * 1000)
@@ -104,23 +163,39 @@ class RelayIntervals:
         components = [(a, b) for a, b in runs({t for ts in available.values() for t in ts})
                       if b - a >= minimum]
         if not components:
-            m.add(False)
+            m.add(active == 0)
+            if self.context and any(a < self.context["cut"] or sat.id in self.context["locked"]
+                                    for a, _ in self.context["runs"].get(key, {}).values()):
+                m.add(False)
             return
-        m.add(start >= components[0][0])
+        m.add(start >= first + (components[0][0] - first) * active)
         m.add(end <= components[-1][1])
         m.add(duration <= max(b-a for a, b in components))
         legs = self.legs[key]
         by_dish = defaultdict(list)
         for (aid, band), times in sorted(available.items()):
             for lo, hi in runs(times):
-                if hi - lo < self.dwell or not any(a <= lo < b for a, b in components):
+                prior = old.get((aid,band))
+                at = prior[0] if prior and lo<=prior[0]<hi else None
+                pinned = at is not None and (locked or (at==initial and started)
+                         or (sid,aid,band,at) in self.pinned_overlap or at<cut)
+                standby = self.pinned_overlap.get((sid,aid,band,at),self.overlap)
+                dwell = self.dwell
+                if pinned:
+                    dwell = max(1,ceil(ctx.get("prior_dwell_s",owner.min_station_dwell_s)/step))
+                    if locked or prior[1]<=cut:
+                        dwell = min(dwell,prior[1]-at)
+                    elif self.partial and at<cut and (hi==cut or interrupted):
+                        dwell = min(dwell,cut-at)
+                if hi - lo < dwell or not any(a <= lo < b for a, b in components):
                     continue
                 leg = Leg(key, aid, band, lo, hi, m.new_bool_var(""),
                           m.new_int_var(lo, hi, ""), m.new_int_var(lo, hi, ""),
-                          m.new_bool_var(""), m.new_bool_var(""), m.new_int_var(0, self.limit, ""))
+                          m.new_bool_var(""), m.new_bool_var(""), m.new_int_var(0, max(self.limit,len(frozen)), ""),
+                          standby=standby, dwell=dwell)
                 legs.append(leg)
                 by_dish[aid].append(leg)
-                m.add(leg.end >= leg.start + self.dwell).only_enforce_if(leg.used)
+                m.add(leg.end >= leg.start + leg.dwell).only_enforce_if(leg.used)
                 m.add(leg.start == lo).only_enforce_if(leg.used.Not())
                 m.add(leg.end == lo).only_enforce_if(leg.used.Not())
                 m.add(leg.start == start).only_enforce_if(leg.first)
@@ -133,7 +208,12 @@ class RelayIntervals:
         # The paths share nodes instead of enumerating their Cartesian product.
         for left in legs:
             for right in legs:
-                if not self.limit or left.aid == right.aid or left.band != right.band:
+                if left.aid == right.aid or left.band != right.band:
+                    continue
+                pinned_arc = any((src,dst,band)==(left.aid,right.aid,left.band)
+                                 and left.lo<t<=left.hi and right.lo<=t<right.hi
+                                 for src,dst,band,t in frozen)
+                if not pinned_arc and (not self.limit or locked and "pinned_events" in ctx):
                     continue
                 # Forward RF frontiers eliminate symmetric, non-extending
                 # swaps. Always admit arcs of a saved parent.
@@ -141,41 +221,44 @@ class RelayIntervals:
                         and not (self.context and (left.aid, left.band) in self.context["runs"].get(key, {})
                                  and (right.aid, right.band) in self.context["runs"].get(key, {}))):
                     continue
-                early = max(left.lo + max(self.dwell, self.overlap), right.lo + self.overlap)
-                late = min(left.hi, right.hi - self.dwell)
+                early = max(left.lo+max(left.dwell,right.standby),right.lo+right.standby)
+                late = min(left.hi,right.hi-right.dwell)
                 if early > late:
                     continue
                 arc = m.new_bool_var("")
                 m.add(left.end == right.start).only_enforce_if(arc)
-                m.add(left.end >= left.start + self.overlap).only_enforce_if(arc)
+                m.add(left.end >= left.start + right.standby).only_enforce_if(arc)
+                if not pinned_arc and frozen:
+                    m.add(right.depth <= self.limit).only_enforce_if(arc)
                 m.add(right.depth == left.depth + 1).only_enforce_if(arc)
                 left.outgoing.append(arc)
                 right.incoming.append(arc)
                 self.edges.append((left, right, arc))
-                if p.antenna_by_id[left.aid].station_id != p.antenna_by_id[right.aid].station_id:
+                if (not pinned_arc and p.antenna_by_id[left.aid].station_id != p.antenna_by_id[right.aid].station_id):
                     changes.append(arc)
         for leg in legs:
             m.add(leg.first + sum(leg.incoming) == leg.used)
             m.add(leg.last + sum(leg.outgoing) == leg.used)
             # The RF table already accounts for acquisition and release.
-            m.add(leg.start >= leg.lo + self.overlap).only_enforce_if([leg.used, leg.first.Not()])
+            m.add(leg.start >= leg.lo + leg.standby).only_enforce_if([leg.used, leg.first.Not()])
             # No standby before this satellite's continuous daily contact.
-            m.add(leg.start >= start + self.overlap).only_enforce_if([leg.used, leg.first.Not()])
+            m.add(leg.start >= start + leg.standby).only_enforce_if([leg.used, leg.first.Not()])
         for band, count in (("Ka", 2), ("S", 1)):
-            m.add(sum(x.first for x in legs if x.band == band) == count)
-            m.add(sum(x.last for x in legs if x.band == band) == count)
+            m.add(sum(x.first for x in legs if x.band == band) == count * active)
+            m.add(sum(x.last for x in legs if x.band == band) == count * active)
         if owner.max_station_switches_per_satellite_day is not None:
-            m.add(sum(changes) <= owner.max_station_switches_per_satellite_day)
+            used_cap = sum(p.antenna_by_id[a].station_id!=p.antenna_by_id[b].station_id for a,b,_,_ in frozen)
+            m.add(sum(changes) <= max(0,owner.max_station_switches_per_satellite_day-used_cap))
         if not owner.allow_cross_station:
             flags = defaultdict(list)
             for leg in legs:
                 flags[p.antenna_by_id[leg.aid].station_id].append(leg.used)
             sites = []
             for group in flags.values():
-                active = m.new_bool_var("")
-                m.add_max_equality(active, group)
-                sites.append(active)
-            m.add(sum(sites) == 1)
+                in_use = m.new_bool_var("")
+                m.add_max_equality(in_use, group)
+                sites.append(in_use)
+            m.add(sum(sites) == active)
 
         for aid, group in by_dish.items():
             # Each band can visit a dish only once per day. Both bands of a
@@ -186,10 +269,11 @@ class RelayIntervals:
             used = m.new_bool_var("")
             m.add_max_equality(used, [x.used for x in group])
             a, b = m.new_int_var(first, stop, ""), m.new_int_var(first, stop, "")
-            m.add_min_equality(a, [x.start - self.overlap*(x.used-x.first)
+            m.add_min_equality(a, [x.start - x.standby*(x.used-x.first)
                                    + (stop-x.lo)*(1-x.used) for x in group])
             m.add_max_equality(b, [x.end - (x.lo-first)*(1-x.used) for x in group])
-            pad = self.max_guard(ant) * step + sat.link_teardown_s
+            guard = ceil(ant.prep_time_s + ant.settle_time_s) if self.refine_turns else self.max_guard(ant)*step
+            pad = guard + sat.link_teardown_s
             length = m.new_int_var(0, (stop-first)*step + pad + sat.link_setup_s, "")
             block = m.new_optional_interval_var(a*step - sat.link_setup_s, length,
                                                 b*step + pad, used, "")
@@ -245,7 +329,8 @@ class RelayIntervals:
                 terms.append(ok)
         owner.high_coverage[key] = sum(terms) * self.step
         owner.high_gap[key] = 0
-        m.add(owner.high_coverage[key] >= high)
+        if not self.partial:
+            m.add(owner.high_coverage[key] >= high)
 
     def _pin(self, owner, key, sat):
         """Reserve every already started acquisition, including in-flight MBB."""
@@ -258,7 +343,10 @@ class RelayIntervals:
         first = min((a for a, _ in old.values()), default=None)
         needed = set()
         for lane, (a, b) in old.items():
-            if a - setup - (self.overlap if a != first else 0) < limit:
+            if "pinned_events" in self.context:
+                if locked or (a==first and a-setup<limit) or (sat.id,*lane,a) in self.pinned_overlap or a<cutoff:
+                    needed.add(lane)
+            elif a - setup - (self.overlap if a != first else 0) < limit:
                 needed.add(lane)
         for x in self.legs[key]:
             lane = (x.aid, x.band)
@@ -274,7 +362,7 @@ class RelayIntervals:
             elif locked:
                 m.add(x.used == 0)
             else:
-                m.add(x.start - self.overlap*(1-x.first) >= cutoff + setup).only_enforce_if(x.used)
+                m.add(x.start - x.standby*(1-x.first) >= cutoff + setup).only_enforce_if(x.used)
         if needed:
             m.add(False)
         # Simultaneous Ka receivers are interchangeable for quality, but
@@ -296,7 +384,12 @@ class RelayIntervals:
             gap = self.windows[right][0] - self.windows[left][1]
             join = m.new_bool_var("")
             m.add(gap == 0).only_enforce_if(join)
-            m.add(gap*self.step >= max(self.step, sat.link_setup_s + sat.link_teardown_s)).only_enforce_if(join.Not())
+            guards = [join.Not()]
+            if self.partial:
+                m.add(join <= self.active[left])
+                m.add(join <= self.active[right])
+                guards.extend([self.active[left], self.active[right]])
+            m.add(gap*self.step >= max(self.step, sat.link_setup_s + sat.link_teardown_s)).only_enforce_if(guards)
             self.continuations.append(join)
             for x in self.legs[left]:
                 same = [y.first for y in self.legs[right] if (x.aid, x.band) == (y.aid, y.band)]
@@ -306,7 +399,8 @@ class RelayIntervals:
                 for t, a, _, v, _ in self.resources.get((aid, after), ()):
                     if s != t:
                         overhead = p.satellite_by_id[s].link_teardown_s + p.satellite_by_id[t].link_setup_s
-                        guard = overhead + self.max_guard(ant) * self.step
+                        guard = overhead + (ceil(ant.prep_time_s + ant.settle_time_s) if self.refine_turns
+                                            else self.max_guard(ant) * self.step)
                         m.add((a-b)*self.step >= guard).only_enforce_if([u, v])
 
     def hint_fixed(self, owner, fixed, solver):
@@ -348,12 +442,101 @@ class RelayIntervals:
                             + self.switch_seconds(ant, p.angles[s, ant.station_id][b],
                                                   p.angles[t, ant.station_id][a]))
                     if (a-b)*self.step < cost:
-                        owner.model.add_forbidden_assignments([l[5], r[5], l[4], r[3]], [(1,1,b,a)])
+                        # Bound all nearby turns in this direction, rather than
+                        # rediscovering the same violation one minute at a time.
+                        key = aid,s,t
+                        if key not in self.turn_bounds:
+                            overhead = (p.satellite_by_id[s].link_teardown_s +
+                                        p.satellite_by_id[t].link_setup_s)
+                            old = p.angles[s,ant.station_id]
+                            new = p.angles[t,ant.station_id]
+                            least = ceil((overhead+ant.prep_time_s+ant.settle_time_s)/self.step)
+                            guard = ceil(overhead/self.step)+self.max_guard(ant)
+                            self.turn_bounds[key] = next((gap for gap in range(least,guard)
+                                if any(gap*self.step >= overhead+self.switch_seconds(ant,old[j],new[j+gap])
+                                       for j in range(len(new)-gap))),guard)
+                        bound = self.turn_bounds[key]
+                        if a-b < bound:
+                            order = owner.model.new_bool_var("")
+                            owner.model.add(r[3] >= l[4]+bound).only_enforce_if([l[5],r[5],order])
+                            owner.model.add(l[3] >= r[4]).only_enforce_if([l[5],r[5],order.Not()])
+                        else:
+                            owner.model.add_forbidden_assignments([l[5], r[5], l[4], r[3]], [(1,1,b,a)])
                         self.cuts += 1
             if count == self.cuts:
                 return status
             if monotonic() >= deadline:
                 return cp_model.UNKNOWN
+
+    def _search(self, owner, expression, seconds):
+        owner.model.maximize(expression)
+        solver = cp_model.CpSolver()
+        solver.parameters.max_time_in_seconds = max(.001, seconds)
+        solver.parameters.random_seed = owner.random_seed
+        status = owner._optimize(solver)
+        owner.last_status = status
+        if status in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+            owner._set_hint(solver)
+        return solver, status
+
+    def extend_service(self, owner, seconds, high_credit=0):
+        # One minute of useful service beats any tie-break on handoff count.
+        # Only surplus time pays the acquisition penalty. Demand is secured
+        # before this pass, including when a handoff saves just one minute.
+        total = sum(self.durations.values())
+        switches = self.transitions
+        reward = total - ceil(self.settings.get("gain_s", 0) / self.step) * switches
+        size = len(self.windows)
+        max_arcs = 3 * self.limit * size
+        span = size * 1440 + ceil(self.settings.get("gain_s", 0) / self.step) * max_arcs
+        score = (high_credit * (span + 1) + reward) * (max_arcs + 1) - switches
+        return self._search(owner, score, seconds)
+
+    def recover_service(self, owner):
+        m = owner.model
+        # Radices bound all less important terms. Losing even a second of
+        # demand cannot be compensated by a change in the other criteria.
+        minimum = m.new_int_var(0, 10000, "min_service_ratio")
+        reached, high = [], {}
+        for key, duration in self.durations.items():
+            target = owner.demand[key]
+            if target and owner.prepared.mode_max_run.get(key, 0) >= max(
+                    self.dwell, ceil(owner.min_link_duration_s / self.step)):
+                m.add(minimum * target <= duration * self.step * 10000)
+            met = m.new_bool_var("")
+            m.add(owner.gap[key] == 0).only_enforce_if(met)
+            m.add(owner.gap[key] > 0).only_enforce_if(met.Not())
+            reached.append(met)
+            if owner.high_demand[key]:
+                credit = m.new_int_var(0, ceil(owner.high_demand[key] / self.step), "")
+                m.add(credit * self.step <= owner.high_coverage.get(key, 0))
+                high[key] = credit
+        gap = sum(owner.gap.values())
+        owner.gap_expr = gap
+        score = (minimum - gap * 10001) * (len(reached) + 1) + sum(reached)
+        first, status = self._search(owner, score, (owner.deadline - monotonic()) * .46)
+        if status not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+            return first, status
+        owner.service_phases.append(dict(objective="daily_shortfall", status=owner.status_name(status),
+            gap_s=first.value(gap), min_ratio=first.value(minimum)/10000,
+            duration_met=first.value(sum(reached)), time_s=round(first.wall_time, 3)))
+        # Do not let a timeout in a secondary pass destroy a valid witness.
+        m.add(gap <= first.value(gap))
+        m.add(minimum >= first.value(minimum))
+        m.add(sum(reached) >= first.value(sum(reached)))
+        solver, status = self.extend_service(owner, (owner.deadline-monotonic())*.68, sum(high.values()))
+        if status == cp_model.UNKNOWN:
+            solver, status = first, cp_model.FEASIBLE
+            owner._set_hint(first)
+        if status in (cp_model.FEASIBLE, cp_model.OPTIMAL):
+            # Epsilon trims and all other downstream objectives must not
+            # create a new shortfall or move it to a different satellite.
+            for key, var in owner.gap.items():
+                m.add(var <= solver.value(var))
+            for var in high.values():
+                m.add(var >= solver.value(var))
+        owner.last_status = status
+        return solver, status
 
     def add_scores(self, owner, incumbent, deadline):
         # Project onto feasible contact edges and handoff times from the
@@ -364,8 +547,16 @@ class RelayIntervals:
             sid = key[0]
             start, end = (incumbent.value(v) for v in self.windows[key])
             points = {start, end}
+            if self.partial:
+                # Unused days have no endpoint table to project onto.
+                if start == end:
+                    m.add(self.active[key] == 0)
+                    continue
             if owner.epsilon_slack:
-                for trim in (1, owner.epsilon_slack//2, owner.epsilon_slack):
+                total = incumbent.value(owner.coverage_expr) // self.step
+                trims = {1, owner.epsilon_slack//2, owner.epsilon_slack}
+                trims.update(total * bps // 10000 for bps in owner.pareto_losses if bps)
+                for trim in trims:
                     points.update((start+trim, end-trim))
             for x in legs:
                 if incumbent.value(x.used):
@@ -400,22 +591,7 @@ class RelayIntervals:
                         yield sid, x.aid, x.band, t
 
     def events(self, owner, solver):
-        def at(seconds):
-            return (owner.start + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
-        p = owner.prepared
-        result = []
-        for left, right, arc in self.edges:
-            if not solver.value(arc):
-                continue
-            sat = p.satellite_by_id[left.key[0]]
-            old, new = p.antenna_by_id[left.aid], p.antenna_by_id[right.aid]
-            switch = solver.value(left.end) * self.step
-            ready = switch - self.overlap*self.step
-            result.append(dict(satellite_id=sat.id, satellite_code=sat.code, band=left.band,
-                               from_antenna_id=old.id, to_antenna_id=new.id,
-                               from_code=old.code, to_code=new.code,
-                               from_station_id=old.station_id, to_station_id=new.station_id,
-                               setup_utc=at(ready-sat.link_setup_s), ready_utc=at(ready),
-                               switch_utc=at(switch), release_utc=at(switch+sat.link_teardown_s),
-                               overlap_s=self.overlap*self.step))
+        result = [relay_event(owner.prepared, owner.start, left.key[0], left.aid, right.aid,
+                              left.band, solver.value(left.end)*self.step, right.standby*self.step)
+                  for left, right, arc in self.edges if solver.value(arc)]
         return sorted(result, key=lambda x: x["switch_utc"])

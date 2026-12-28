@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from ortools.sat.python import cp_model
 
+from . import epsilon_grid
 from .coverage_intervals import DailyIntervals
 from .replan_intervals import ReplanIntervals
 from .relay_intervals import RelayIntervals
@@ -492,8 +493,12 @@ def _day_demand_s(daily_min_link_s: int, day_minutes: int) -> int:
 
 
 def _plan_objective_vector(plan: dict) -> tuple[float, ...]:
-    """Canonical objective vector: maximise first five, minimise last two."""
+    """Use the scan's four optimization units, otherwise the legacy plan metrics."""
     metrics = plan.get("metrics") or {}
+    if "coverage_weighted_quality" in metrics:
+        return (metrics["total_coverage_s"],
+                metrics["coverage_weighted_quality"] if plan.get("quality_enabled", True) else 0,
+                metrics["opportunity_permille"], metrics["optimization_data_mb"])
     return (
         float(metrics.get("total_coverage_s") or 0),
         float(metrics.get("average_quality") or 0),
@@ -668,6 +673,7 @@ class CoverageModel:
         relay_context: dict | None = None,
         fixed_reference: bool = False,
         independent: bool = False,
+        best_effort: bool = False,
         nsga_population: int | None = None,
         nsga_generations: int | None = None,
         random_seed: int = 13,
@@ -712,6 +718,8 @@ class CoverageModel:
         self.skip_coverage_phase = skip_coverage_phase
         self.fixed_reference = fixed_reference
         self.relay = relay
+        self.best_effort = best_effort
+        self.service_phases = []
         self.relay_context = relay_context
         self.continuity_required_days: set[tuple[str, str]] = set()
         self.continuity_constrained_days: set[tuple[str, str]] = set()
@@ -723,10 +731,14 @@ class CoverageModel:
         self.nsga_population = self.nsga_generations = 0
         self.evolution = None
         self.epsilon_slack = 0
+        # Frozen suffixes and short, partial-day queries keep their prior scope.
+        self.pareto_losses = (epsilon_grid.LOSS_BPS if method == "pareto_scan"
+                              and hours in (24, 48, 72) and not (initial_state or locked_assignments
+                              or relay_context or skip_coverage_phase) else (0,))
         self.ratio_seed = None
         if method in {"nsga2", "nsga3"}:
-            self.nsga_population = nsga_population or (66 if independent else 6)
-            self.nsga_generations = nsga_generations or (40 if independent else 3)
+            self.nsga_population = nsga_population or 6
+            self.nsga_generations = nsga_generations or 3
         self.model = None if independent else cp_model.CpModel()
         self.x: dict[tuple[str, str, str, int], cp_model.IntVar] = {}
         self.x_by_satellite_band_minute: dict[
@@ -758,7 +770,8 @@ class CoverageModel:
         self.deadline = None
         self.solve_calls = 0
         if independent:
-            # Only the common plan formatter and physical checks are needed.
+            self.nsga_population = nsga_population or 66
+            self.nsga_generations = nsga_generations or 40
             return
         self._max_rate_units = max((round(v.rate_mbps * STEP_S / 8) for v in prepared.options.values()), default=1)
         full_days = (hours in (24, 48, 72) and len(prepared.minute_day) == hours * 60
@@ -1387,7 +1400,8 @@ class CoverageModel:
         best = self.seed_solver
         duration = best.value(self.coverage_expr) if best is not None else 0
         bound = None
-        if best is not None and not (self.method == "epsilon" and self.epsilon > 0):
+        relaxed = self.pareto_losses[-1] > 0 or (self.method == "epsilon" and self.epsilon > 0)
+        if best is not None and not relaxed:
             self.model.add(self.coverage_expr >= duration)
             # For one day with break-before-make terminals, every valid run
             # uses fixed receivers. Dropping all inter-satellite guards is a
@@ -1419,7 +1433,7 @@ class CoverageModel:
                 seed_duration = conservative.value(self.coverage_expr)
                 seed_info["seed_coverage_s"] = seed_duration
                 # Keep the epsilon trade-off available to the secondary phase.
-                if self.method != "epsilon" or not self.epsilon:
+                if not relaxed:
                     self.model.add(self.coverage_expr >= seed_duration)
         if multi_day and not reused:
             repaired = self.intervals.day_bounds(self, seed=conservative)
@@ -1441,7 +1455,12 @@ class CoverageModel:
                 limit = min(7.0, max(.01, (self.deadline - monotonic()) * .65))
             if self.relay:
                 limit = min(self.max_solver_seconds * .65, 3 * len(self.prepared.days))
-            solver, status = self._run("coverage", limit=limit)
+            if self.best_effort:
+                solver, status = self.intervals.recover_service(self)
+            elif self.relay and self.relay.get("strategy"):
+                solver, status = self.intervals.extend_service(self, limit)
+            else:
+                solver, status = self._run("coverage", limit=limit)
             # Keep the validated midnight repair available if the unrestricted
             # search spends its short pass exploring invalid turns.
             if repaired is not None and (
@@ -1467,6 +1486,11 @@ class CoverageModel:
                 floor -= self.epsilon_slack * STEP_S
                 self.coverage_phase.update(coverage_max=duration, epsilon_target=floor,
                                            coverage_floor_only=True)
+            if self.pareto_losses[-1]:
+                floor = epsilon_grid.duration_layers(duration, self.pareto_losses)[-1][0]
+                self.epsilon_slack = (duration - floor) // STEP_S
+                self.coverage_phase.update(coverage_max=duration, epsilon_target=floor,
+                                           coverage_floor_only=True)
             self.model.add(self.coverage_expr >= floor)
             self.seed_solver = solver
             if self.intervals:
@@ -1474,6 +1498,12 @@ class CoverageModel:
                 self.intervals.add_scores(self, solver, min(self.deadline, monotonic() + probe_seconds))
             if solver is repaired and len(self.intervals.upper_by_day) == len(self.prepared.days):
                 self.coverage_phase["upper_bound_s"] = sum(self.intervals.upper_by_day.values())
+            elif self.relay and self.relay.get("strategy"):
+                handoffs = solver.value(self.intervals.transitions)
+                self.model.add(self.intervals.transitions <= handoffs)
+                self.coverage_phase.update(handoffs=handoffs, policy=self.relay["strategy"])
+                if self.relay.get("gain_s"):
+                    self.coverage_phase["status"] = "FEASIBLE"
             elif solver is not conservative:
                 self.coverage_phase["upper_bound_s"] = duration if reused else round(solver.best_objective_bound)
             # The duration solution is a valid fallback if a later objective
@@ -1500,7 +1530,7 @@ class CoverageModel:
         # One search budget across all days and objective stages.
         if self.single_daily_contact or self.method in {"nsga2", "nsga3"}:
             budget = self.max_solver_seconds
-            if self.relay:
+            if self.relay and not self.best_effort:
                 budget = min(budget, (8 if self.method in {"nsga2", "nsga3", "pareto_scan"} else 5) * len(self.prepared.days))
             self.deadline = monotonic() + budget - getattr(self, "baseline_elapsed", 0)
         if len(self.x) >= 1000:
@@ -1579,6 +1609,11 @@ class CoverageModel:
                     coefficients_override=entry.get("coefficients"),
                     objective_scale_override=entry.get("objective_scale"),
                 )
+                phase = entry["phase"]
+                if self.method == "pareto_scan" and "quality_ppm" in phase:
+                    plan["metrics"].update(coverage_weighted_quality=phase["quality_ppm"]/1_000_000,
+                                           opportunity_permille=phase["fairness_permille"],
+                                           optimization_data_mb=phase["data_mb"])
                 plans.append(plan)
             unique: dict[tuple[float, ...], dict] = {}
             for plan in plans:
@@ -1601,7 +1636,8 @@ class CoverageModel:
                 else max(plans, key=_recommended_plan_key)
             )
             if self.method == "pareto_scan" and hasattr(self, "pareto_summary"):
-                main.setdefault("solver", {})["pareto_summary"] = self.pareto_summary
+                for plan in plans:
+                    plan["solver"]["pareto_summary"] = self.pareto_summary
             main["_frontier_plans"] = [main, *[plan for plan in plans if plan is not main]]
             return main
         return self._build_plan(solver, phases)
@@ -2147,13 +2183,20 @@ class CoverageModel:
         return frontier[-1]["solver"], summary
 
     def _solve_interval_clone(self, expression, *, quality_floor=None,
-                              fairness_floor=None, seconds=None):
+                              fairness_floor=None, seconds=None, coverage_floor=None,
+                              mean_floor_ppm=None):
         """Solve one objective on a disposable interval-model clone.
 
         The clone keeps all hard constraints but avoids accumulating one
         objective's threshold constraints into the next objective.
         """
         clone = self.model.Clone()
+        if coverage_floor is not None:
+            clone.add(self.coverage_expr >= coverage_floor)
+        if mean_floor_ppm:
+            # Q is in thousandths per linked minute. Compare Q / minutes
+            # without dividing or rounding the decision variables.
+            clone.add(self.quality_expr * (STEP_S * 1000) >= mean_floor_ppm * self.coverage_expr)
         if quality_floor is not None:
             clone.Add(self.quality_expr >= int(quality_floor))
         if fairness_floor is not None and self.fairness is not None:
@@ -2169,6 +2212,11 @@ class CoverageModel:
         original_model = self.model
         self.model = clone
         try:
+            if coverage_floor is not None:
+                # Earlier hints can refer to presolved endpoint/turn variables
+                # which are absent from this differently constrained clone.
+                clone.clear_hints()
+                solver.parameters.max_presolve_iterations = 1
             status = self._optimize(solver)
         finally:
             self.model = original_model
@@ -2177,7 +2225,24 @@ class CoverageModel:
             self.good_status = status
         return solver, status
 
+    def _attained_fairness(self, solver) -> int:
+        # The fairness variable is upper-bounded, not an equality. It can
+        # remain at zero in a solution that optimized a different objective.
+        if self.fairness is None:
+            return 0
+        ratios = (1000 * solver.value(self.coverage[k]) // (minutes * STEP_S)
+                  for k, minutes in self.prepared.mode_opportunity.items()
+                  if minutes > 0 and k in self.coverage)
+        return min(1000, min(ratios, default=1000))
+
     def _solve_pareto(self, method: str = "pareto_scan") -> tuple[cp_model.CpSolver | None, list[dict]]:
+        """Use nested coverage floors for new full-horizon plans."""
+        if self.pareto_losses[-1] and self.coverage_phase and self.seed_solver is not None:
+            from .epsilon_scan import scan
+            return scan(self)
+        return self._fixed_pareto()
+
+    def _fixed_pareto(self):
         """Generate an epsilon-constraint front over quality, fairness and data.
 
         Coverage is the primary objective and is fixed at the coverage-phase
@@ -2222,89 +2287,96 @@ class CoverageModel:
                 "maximize": "coverage",
             })
 
-        quality_max = 0
-        fairness_max = 0
+        steps = epsilon_grid.DEFAULT_STEPS
+        anchors = []
+        statuses = {}
+        attempts = feasible = pruned = 0
+        infeasible = []
+
+        def remaining():
+            return max(0., self.deadline - monotonic()) if self.deadline else float("inf")
+
+        def search(name, expr, budget, q=0, f=0):
+            nonlocal attempts, feasible
+            data = name == "data"
+            fq = q if data and self.quality_enabled else None
+            ff = f if data and self.fairness is not None else None
+            solver, status = self._solve_interval_clone(
+                expr, quality_floor=fq, fairness_floor=ff, seconds=budget)
+            if data:
+                attempts += 1
+                if status == cp_model.INFEASIBLE:
+                    infeasible.append((q, f))
+            anchor = not (q or f)
+            if anchor:
+                statuses[name] = self.status_name(status)
+            if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                return
+            phase = {"objective": "pareto_epsilon", "maximize": name,
+                     "coverage_s": coverage_value}
+            if data:
+                feasible += 1
+                phase.update(quality_threshold=fq, fairness_threshold=ff)
+            if anchor:
+                point = (int(solver.value(self.quality_expr)) if self.quality_enabled else 0,
+                         self._attained_fairness(solver),
+                         int(solver.value(self.data_expr)))
+                anchors.append(point)
+                if not data:
+                    phase[name + "_max"] = point[0 if name == "quality" else 1]
+            record(solver, status, phase)
+
+        targets = []
         if self.quality_enabled:
-            solver, status = self._solve_interval_clone(
-                self.quality_expr,
-                seconds=min(4.0, max(.05, (self.deadline - monotonic()) * .15))
-                if self.deadline else 4.0,
-            )
-            if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                quality_max = int(solver.value(self.quality_expr))
-                record(solver, status, {
-                    "objective": "pareto_epsilon",
-                    "maximize": "quality",
-                    "quality_max": quality_max,
-                    "coverage_s": coverage_value,
-                })
+            targets.append(("quality", self.quality_expr))
         if self.fairness is not None:
-            solver, status = self._solve_interval_clone(
-                self.fairness,
-                seconds=min(4.0, max(.05, (self.deadline - monotonic()) * .15))
-                if self.deadline else 4.0,
-            )
-            if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                fairness_max = int(solver.value(self.fairness))
-                record(solver, status, {
-                    "objective": "pareto_epsilon",
-                    "maximize": "fairness",
-                    "fairness_max": fairness_max,
-                    "coverage_s": coverage_value,
-                })
-
-        steps = 3
-        q_levels = [0] if not self.quality_enabled or quality_max <= 0 else [
-            int(round(quality_max * i / (steps - 1))) for i in range(steps)
-        ]
-        f_levels = [0] if self.fairness is None or fairness_max <= 0 else [
-            int(round(fairness_max * i / (steps - 1))) for i in range(steps)
-        ]
-        for q_index, q in enumerate(q_levels):
-            for f_index, f in enumerate(f_levels):
-                if self.deadline and monotonic() >= self.deadline:
-                    break
-                remaining = (self.deadline - monotonic()) if self.deadline else 5.0
-                left = max(1, (len(q_levels) - q_index) * len(f_levels) - f_index)
-                budget = min(5.0, max(.05, remaining / (left + 1)))
-                floor_f = f if self.fairness is not None else None
-                floor_q = q if self.quality_enabled else None
-                solver, status = self._solve_interval_clone(
-                    self.data_expr,
-                    quality_floor=floor_q,
-                    fairness_floor=floor_f,
-                    seconds=budget,
-                )
-                record(solver, status, {
-                    "objective": "pareto_epsilon",
-                    "maximize": "data",
-                    "quality_threshold": floor_q,
-                    "fairness_threshold": floor_f,
-                    "coverage_s": coverage_value,
-                })
-            if self.deadline and monotonic() >= self.deadline:
+            targets.append(("fairness", self.fairness))
+        targets.append(("data", self.data_expr))  # also the open (0,0) grid cell
+        for name, expr in targets:
+            if not remaining():
                 break
+            search(name, expr, min(4., max(.05, remaining() * .15)))
+        certified = len(statuses) == len(targets) and all(v == "OPTIMAL" for v in statuses.values())
+        q_levels, f_levels = epsilon_grid.grid(anchors, steps, certified)
+        cells = epsilon_grid.scan_order(q_levels, f_levels)
+        for index, (q, f) in enumerate(cells):
+            if not remaining():
+                break
+            # Only a proof of infeasibility rules out stricter thresholds.
+            if any(q >= a and f >= b for a, b in infeasible):
+                pruned += 1
+                continue
+            budget = min(5., max(.05, remaining() / (len(cells) - index + 1)))
+            search("data", self.data_expr, budget, q, f)
 
-        phases.append({
-            "objective": "pareto_summary",
+        summary = {
             "method": "epsilon_constraint",
             "coverage_fixed_s": coverage_value,
-            "quality_max": quality_max,
-            "fairness_max": fairness_max,
+            "quality_max": max((p[0] for p in anchors), default=0),
+            "fairness_max": max((p[1] for p in anchors), default=0),
+            "anchor_status": statuses,
             "grid_steps": steps,
-            "frontier": len(self.frontier_entries),
-            "status": "FEASIBLE",
-        })
+            "quality_levels": q_levels,
+            "fairness_levels": f_levels,
+            "grid_attempted": attempts,
+            "grid_feasible": feasible,
+            "grid_infeasible": len(infeasible),
+            "grid_unknown": attempts - feasible - len(infeasible),
+            "grid_pruned": pruned,
+            "grid_unvisited": 1 + len(cells) - attempts - pruned,
+        }
+        phases.append({**summary, "objective": "pareto_summary",
+                       "frontier": len(self.frontier_entries),
+                       "status": "FEASIBLE" if self.frontier_entries else "UNKNOWN"})
         self.pareto_summary = {
-            "method": "epsilon_constraint",
-            "coverage_fixed_s": coverage_value,
-            "quality_max": quality_max,
-            "fairness_max": fairness_max,
-            "grid_steps": steps,
+            **summary,
             "entries": len(self.frontier_entries),
             "objective": "quality/fairness constrained, data maximized",
             "scope": "conditional-on-coverage",
         }
+        if last_solver is not None and self.good_status is None:
+            # The coverage phase can exhaust the shared budget before any anchor.
+            self.good_status = last_status
         return last_solver, phases
 
     def _build_plan(
@@ -2336,7 +2408,7 @@ class CoverageModel:
         )
         status = status_override or self.status_name(self.good_status)
         if self.coverage_phase:
-            phases = [self.coverage_phase, *phases]
+            phases = [*self.service_phases, self.coverage_phase, *phases]
             if self.coverage_phase["status"] != "OPTIMAL":
                 complete = False
             if self.method == "epsilon" and any(p.get("status") != "OPTIMAL" for p in phases):
@@ -2355,12 +2427,12 @@ class CoverageModel:
         antenna_segments: list[dict] = []
         day_rows: list[dict] = []
 
-        read_value = int if contacts is not None else solver.Value
+        value = int if contacts is not None else solver.Value
         if contacts is not None:
             selected_x = contacts
-            selected_y = {(sat.id, t): False for sat in satellites for t in range(minute_count)}
-            for sid, _, _, t in contacts:
-                selected_y[sid, t] = True
+            selected_y = dict.fromkeys(((sat.id,t) for sat in satellites for t in range(minute_count)), False)
+            for sid, aid, band, t in contacts:
+                selected_y[sid,t] = True
         elif self.intervals:
             if not self.intervals.complete_times:
                 complete = False
@@ -2567,25 +2639,27 @@ class CoverageModel:
             # Per-day rows for this satellite.
             for day in days:
                 target = self.demand[(satellite.id, day)]
-                coverage_s = int(read_value(self.coverage[(satellite.id, day)]))
-                gap_s = int(read_value(self.gap[(satellite.id, day)]))
+                coverage_s = int(value(self.coverage[(satellite.id, day)]))
+                gap_s = int(value(self.gap[(satellite.id, day)]))
                 high_target = self.high_demand.get((satellite.id, day), 0)
                 high_cov = (
-                    int(read_value(self.high_coverage[(satellite.id, day)]))
+                    int(value(self.high_coverage[(satellite.id, day)]))
                     if (satellite.id, day) in self.high_coverage
                     else 0
                 )
-                if self.relay and high_target:
+                if (self.relay or contacts is not None) and high_target:
                     high_cov = STEP_S * sum(
-                        min(x["elevation_deg"] for x in sample["links"]) >= satellite.high_elevation_min_deg
+                        min(x["elevation_deg"] for x in sample["links"]) >= self.high_elevation_threshold(satellite, day)
                         for segment in coverage_segments if segment["satellite_id"] == satellite.id
                         for sample in segment["samples"] if day_for[sample["minute"]] == day
                     )
                 high_gap = (
-                    int(read_value(self.high_gap[(satellite.id, day)]))
+                    int(value(self.high_gap[(satellite.id, day)]))
                     if (satellite.id, day) in self.high_gap
                     else max(0, high_target - high_cov)
                 )
+                if self.relay or contacts is not None:
+                    high_gap = max(0, high_target - high_cov)
                 opportunity_minutes = prepared.mode_opportunity.get((satellite.id, day), 0)
                 geometry_minutes = prepared.geometry_opportunity.get((satellite.id, day), 0)
                 status_text = (
@@ -2689,7 +2763,7 @@ class CoverageModel:
                 else None,
                 "data_volume_gb": round(sum(seg["data_volume_gb"] for seg in coverage_segments if seg["satellite_id"] == satellite.id), 3),
                 "days": day_summary,
-                "status": "达标" if all(row["gap_s"] == 0 for row in day_summary) else "未达标",
+                "status": "达标" if all(row["status"] != "未达标" for row in day_summary) else "未达标",
             }
             satellite_rows.append(sat_data)
             all_satellite_metrics.append(sat_data)
@@ -2743,7 +2817,7 @@ class CoverageModel:
                 )
                 if opportunity_s <= 0:
                     continue
-                covered_s = int(read_value(self.coverage[(satellite.id, day)]))
+                covered_s = int(value(self.coverage[(satellite.id, day)]))
                 fairness_values.append(min(1.0, covered_s / opportunity_s))
         fairness_metric = (
             round(min(fairness_values), 4) if fairness_values else None
@@ -2952,7 +3026,7 @@ class CoverageModel:
             "unmet": [
                 row
                 for row in day_rows
-                if row["gap_s"] > 0
+                if row["gap_s"] > 0 or row["high_elevation_gap_s"] > 0
             ],
             "solver": {
                 "status": status,
@@ -2985,9 +3059,10 @@ class CoverageModel:
                 "evolution": self.evolution,
                 "epsilon_loss_s": (max(0, self.coverage_phase.get("value", 0) -
                                        sum(row["coverage_s"] for row in satellite_rows))
-                                   if self.method == "epsilon" and self.coverage_phase else None),
+                                   if self.method in {"epsilon", "pareto_scan"} and self.coverage_phase else None),
                 "fairness_value": (
-                    round(solver.Value(self.fairness) / 1000.0, 4)
+                    (self._attained_fairness(solver) if self.method == "pareto_scan" or self.best_effort
+                     else solver.Value(self.fairness)) / 1000.0
                     if self.fairness is not None
                     else None
                 ),
@@ -2997,7 +3072,7 @@ class CoverageModel:
                 ),
             },
         }
-        if self.relay:
+        if self.relay and contacts is None:
             plan["relay"] = self.relay
             plan["relay_events"] = self.intervals.events(self, solver)
             plan["metrics"]["relay_count"] = len(plan["relay_events"])
@@ -3057,6 +3132,8 @@ def solve_link_coverage(
     skip_coverage_phase: bool = False,
     relay: dict | None = None,
     relay_context: dict | None = None,
+    link_strategy: str | None = None,
+    relay_gain_s: int = 900,
     prepared: PreparedLinks | None = None,
     duration_cache: dict | None = None,
     nsga_population: int | None = None,
@@ -3078,7 +3155,10 @@ def solve_link_coverage(
         high_elevation_enabled=high_elevation_enabled,
         initial_state=initial_state,
     )
-    if not prepared.satellites or not prepared.options:
+    full_horizon = (hours in (24, 48, 72) and len(prepared.days) * 24 == hours
+                    and all(n == 1440 for n in prepared.day_minutes.values())
+                    and not (initial_state or locked_assignments or relay_context or skip_coverage_phase))
+    if not prepared.satellites or (not prepared.options and not full_horizon and not relay_context):
         return {
             "schema_version": 2,
             "model": "link_coverage",
@@ -3132,20 +3212,40 @@ def solve_link_coverage(
         relay=relay,
         relay_context=relay_context,
     )
-    # Only complete fixed-receiver day plans use direct population search.
-    # Relay, rolling replans and partial days retain their own constraint models.
-    if (method in {"nsga2", "nsga3"} and hours in (24, 48, 72)
-            and not relay and not relay_context and not initial_state and not locked_assignments
-            and not skip_coverage_phase and len(prepared.days) * 24 == hours
-            and all(prepared.day_minutes[d] == 1440 for d in prepared.days)):
-        from .direct_population import solve_independent
-        return solve_independent(CoverageModel(prepared, independent=True, **settings))
+    if full_horizon:
+        from .daily_policy import solve_daily
+        return solve_daily(prepared, settings, duration_cache, link_strategy, relay_gain_s)
+    if (method in {"nsga2","nsga3"} and not initial_state and not locked_assignments
+            and not relay_context and not skip_coverage_phase and hours in (24, 48, 72)):
+        raise RuntimeError("独立 NSGA 需要从北京时间零点开始的完整日计划。")
+    result = _solve_intervals(prepared, settings, duration_cache, prep_started, build_started)
+    if relay_context and relay and relay.get("strategy"):
+        from .daily_policy import describe_shortfalls, check_handoffs
+        if result.get("error") and result["solver"]["status"] in ("INFEASIBLE","UNKNOWN"):
+            previous = result["solver"]["status"]
+            left = max(1, max_solver_seconds - (monotonic()-build_started))
+            rescue = dict(settings, best_effort=True, max_solver_seconds=left, baseline_max_solver_seconds=left)
+            result = _solve_intervals(prepared, rescue, None, prep_started, build_started)
+            result["solver"].update(strict_status=previous, best_effort=True)
+        if not result.get("error"):
+            result["link_strategy"] = relay["strategy"]
+            result["retained_relay_events"] = relay_context.get("pinned_events",[])
+            describe_shortfalls(result, prepared)
+            check_handoffs(result, prepared)
+    return result
+
+
+def _solve_intervals(prepared, settings, duration_cache, prep_started, build_started):
+    relay, relay_context = settings["relay"], settings["relay_context"]
+    initial_state, locked_assignments = settings["initial_state"], settings["locked_assignments"]
+    method, epsilon = settings["method"], settings["epsilon"]
+    max_solver_seconds = settings["baseline_max_solver_seconds"]
     model = CoverageModel(prepared, **settings)
     model.duration_cache = duration_cache
     solve_started = monotonic()
     baseline = None
-    if (relay and not relay_context and not daily_requirements and not high_elevation_requirements
-            and not initial_state and not locked_assignments and not skip_coverage_phase
+    if (relay and not relay_context and not settings.get("best_effort")
+            and not initial_state and not locked_assignments and not settings["skip_coverage_phase"]
             and all(s.link_setup_s + s.link_teardown_s > 0 for s in prepared.satellites)
             and all(_max_guard(a) * STEP_S + max(s.link_setup_s for s in prepared.satellites)
                     + max(s.link_teardown_s for s in prepared.satellites) < MIN_DAILY_CONTACT_S
@@ -3162,13 +3262,20 @@ def solve_link_coverage(
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             baseline = witness.value(fixed.coverage_expr)
             model.intervals.hint_fixed(model, fixed.intervals, witness)
-            if method != "epsilon" or epsilon == 0:
+            if relay.get("gain_s"):
+                used = model.model.new_bool_var("any_handoff")
+                model.model.add(model.intervals.transitions == 0).only_enforce_if(used.Not())
+                model.model.add(model.coverage_expr >= baseline + relay["gain_s"] *
+                                model.intervals.transitions).only_enforce_if(used)
+            elif not model.pareto_losses[-1] and (method != "epsilon" or epsilon == 0):
                 model.model.add(model.coverage_expr >= baseline)
         model.baseline_elapsed = monotonic() - solve_started
     plan = model.solve()
     if baseline is not None:
         floor = baseline
-        if method == "epsilon":
+        if model.pareto_losses[-1]:
+            floor = epsilon_grid.duration_layers(baseline, model.pareto_losses)[-1][0]
+        elif method == "epsilon":
             floor -= math.floor(baseline * epsilon / STEP_S) * STEP_S
         if plan.get("error") or plan["metrics"]["total_coverage_s"] < floor:
             plan = fixed._build_plan(witness, [{"objective": "fixed_fallback", "status": "FEASIBLE"}],

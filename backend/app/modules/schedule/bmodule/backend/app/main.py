@@ -283,6 +283,8 @@ def create_app(
         ),
     )
     app.state.store = store
+    from starlette.middleware.gzip import GZipMiddleware
+    app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
     app.state.weather_cache = WeatherCache(Path(configured).with_name("weather.json"))
     if history_db is not None:
         history_store = PlanHistoryStore(history_db)

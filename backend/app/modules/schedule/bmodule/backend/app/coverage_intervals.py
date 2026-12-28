@@ -200,7 +200,7 @@ class DailyIntervals:
         check.parameters.num_search_workers = 1
         status = self.optimize(candidate, check, max(.001, min(.4, owner.deadline - monotonic())))
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            if owner.method != "epsilon" or not owner.epsilon:
+            if not owner.pareto_losses[-1] and (owner.method != "epsilon" or not owner.epsilon):
                 owner.model.add(owner.coverage_expr >= check.value(owner.coverage_expr))
             owner._set_hint(check)
             return check
@@ -502,6 +502,10 @@ class DailyIntervals:
                 total += q
                 count += 1
                 high_left[key] += high
+        # Keep a validated candidate at each loss level, not just at 5%.
+        total_minutes = count
+        self.trim_candidates = {}
+        stops = {count * bps // 10000 for bps in owner.pareto_losses if bps}
         for _ in range(owner.epsilon_slack):
             best = None
             for key, (a, b) in edges.items():
@@ -520,6 +524,12 @@ class DailyIntervals:
             high_left[key] -= high
             total -= q
             count -= 1
+            if total_minutes - count in stops:
+                snapshot = {key: tuple(pair) for key, pair in edges.items()}
+                self.trim_candidates[count * self.step] = snapshot
+                for key, pair in self.windows.items():
+                    for var, value in zip(pair, snapshot[key]):
+                        domains[var.index].add(value)
         self.trimmed_edges = edges
         for key, pair in self.windows.items():
             for v, value in zip(pair, edges[key]):
@@ -541,13 +551,17 @@ class DailyIntervals:
         solver.parameters.num_search_workers = 1
         domains = {v.index: set() for v in times}
         witness = incumbent
-        large_epsilon = owner.epsilon_slack and len(self.windows) > 4
+        layered = owner.pareto_losses[-1] > 0 and owner.epsilon_slack > 0
+        large_epsilon = owner.epsilon_slack and (len(self.windows) > 4 or layered)
+        if layered:
+            # Retain alternatives at the maximum duration before adding trims.
+            probe.add(owner.coverage_expr == incumbent.value(owner.coverage_expr))
         for _ in range(32):
             values = [witness.value(v) for v in times]
             for var, value in zip(times, values):
                 domains[var.index].add(value)
             self.projections += 1
-            if large_epsilon or monotonic() >= deadline:
+            if (large_epsilon and not layered) or monotonic() >= deadline:
                 break
             probe.add_forbidden_assignments(times, [values])
             solver.parameters.max_time_in_seconds = max(.001, deadline - monotonic())
@@ -558,6 +572,9 @@ class DailyIntervals:
             if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                 break
             witness = solver
+        if layered:
+            self.baseline_complete_times = self.complete_times
+            self.complete_times = False  # relaxed endpoint sets are sampled
         if owner.epsilon_slack and not self.complete_times:
             # Projection may spend all its samples shifting one long run by
             # minutes. Include the boundaries of alternative visibility runs.
@@ -569,6 +586,16 @@ class DailyIntervals:
                         domains[end.index].add(right)
         if large_epsilon:
             self._edge_domains(owner, incumbent, domains)
+            if layered and len(self.windows) <= 4:
+                # Small models can also explore both ends independently.
+                total = incumbent.value(owner.coverage_expr) // self.step
+                trims = {1, *(total * bps // 10000 for bps in owner.pareto_losses)}
+                for start, end in self.windows.values():
+                    a, b = incumbent.value(start), incumbent.value(end)
+                    for trim in trims:
+                        if a + trim < b:
+                            domains[start.index].add(a + trim)
+                            domains[end.index].add(b - trim)
         elif owner.epsilon_slack and not self.complete_times:
             # Include minute-scale edge trims even when projection times out.
             # All endpoints still pass the original resource and daily constraints.
@@ -620,7 +647,7 @@ class DailyIntervals:
             owner.quality_expr += score(active, start, end, quality)
             owner.data_expr += score(active, start, end, data)
 
-        if large_epsilon:
+        if large_epsilon and not layered:
             # Validate edge suggestions with the original dishes and all hard
             # constraints. This gives the ratio solver a strong initial value.
             trimmed = copy(owner)

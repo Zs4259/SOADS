@@ -10,7 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .link_coverage_engine import (
-    BEIJING, MIN_DAILY_CONTACT_S, STEP_S, solve_link_coverage, station_signature,
+    BEIJING, MIN_DAILY_CONTACT_S, STEP_S, LinkOption, prepare_links, solve_link_coverage, station_signature,
 )
 from .orbit_api import build_orbit_scene
 from .planning_models import PlanningPersistedData, SatelliteOut
@@ -482,12 +482,8 @@ def _build_player_plan(
         (row["satellite_id"], row["date"]): row
         for row in new_plan.get("days") or []
     }
-    new_day_by_key.update(
-        {
-            key: row
-            for key, row in parent_day_by_key.items()
-        }
-    )
+    for key,row in parent_day_by_key.items():
+        new_day_by_key.setdefault(key,row)
     keys = sorted(
         set(parent_day_by_key) | set(new_day_by_key),
         key=lambda item: (item[1], item[0]),
@@ -506,7 +502,8 @@ def _build_player_plan(
             ),
         )
         covered = frozen_cov.get(key, 0) + new_cov.get(key, 0)
-        if single_daily and (runs[key] != 1 or longest[key] < target or longest[key] != covered):
+        if single_daily and (runs[key] > 1 or longest[key] != covered
+                             or (longest[key] < target and not new_plan.get("partial"))):
             raise ReplanError(f"{satellite_id} 在 {day} 无法保持单段连续建链，已保留原计划")
         gap = max(0, target - covered)
         high_target = int(
@@ -516,11 +513,9 @@ def _build_player_plan(
         )
         high_cov = high_by_key.get(key, 0)
         high_gap = max(0, high_target - high_cov)
-        opportunity_s = int(
-            (parent_row or {}).get("opportunity_s")
-            or (new_row or {}).get("opportunity_s")
-            or 0
-        )
+        # Full-day replanning recomputes weather availability, including zero.
+        basis = new_row if new_plan.get("link_strategy") and new_row else parent_row
+        opportunity_s = int((basis or new_row or {}).get("opportunity_s", 0))
         geometry_s = int(
             (parent_row or {}).get("geometry_opportunity_s")
             or (new_row or {}).get("geometry_opportunity_s")
@@ -533,6 +528,8 @@ def _build_player_plan(
                 or satellite_by_id.get(satellite_id).code,
                 "date": day,
                 "required_s": target,
+                "reason": (new_row or {}).get("reason") if gap or high_gap else None,
+                "continuous_upper_s": (new_row or {}).get("continuous_upper_s"),
                 "continuous_required": single_daily,
                 "continuous_required_s": target if single_daily else 0,
                 "longest_chain_s": longest[key],
@@ -875,7 +872,8 @@ def _build_player_plan(
             "governed_satellite_days": len(governed),
             "continuity_required_days": len(governed) if single_daily else 0,
             "continuity_constrained_days": len(governed) if single_daily else 0,
-            "continuity_satisfied_days": len(governed) if single_daily else 0,
+            "continuity_satisfied_days": sum(r["gap_s"]==0 for r in governed) if single_daily else 0,
+            "total_high_elevation_gap_s": sum(r["high_elevation_gap_s"] for r in final_days),
             "total_coverage_s": total_coverage,
             "total_switch_count": sum(row["switch_count"] for row in satellite_rows),
             "total_gap_s": total_gap,
@@ -932,6 +930,66 @@ def _build_player_plan(
     }
 
 
+def _replan_policy(parent, policy):
+    prior = parent.get("relay") or {}
+    strategy = policy.get("link_strategy") or parent.get("link_strategy") or (
+        "relay" if prior else "fixed")
+    if parent.get("hours") not in (24,48,72) or _parse_utc(parent["start_utc"]).astimezone(BEIJING).time() != datetime.min.time():
+        if policy:
+            raise ReplanError("选择建链策略需要从北京时间零点开始的完整日计划")
+        return prior or None
+    config = {**prior, **(policy.get("relay") or {})}
+    limit = config.get("max_per_link",2)
+    if prior.get("strategy")=="fixed" and not policy.get("relay"):
+        limit = 2
+    gain = policy.get("relay_gain_s")
+    if gain is None:
+        gain = parent.get("relay_gain_s",900) if parent.get("link_strategy")=="auto" else 900
+    return dict(strategy=strategy, max_per_link=0 if strategy=="fixed" else limit,
+                overlap_s=config.get("overlap_s",60), gain_s=gain if strategy=="auto" else 0)
+
+
+def _reconcile_weather(prepared, parent, start, cut, affected):
+    """Restore only executed minutes. Unlock future contacts invalidated by
+    wind lead, recovery or terminal times beyond the raw event interval."""
+    restored = set()
+    def account(sid,aid,band,t,sample):
+        key = sid,aid,band,t
+        if key in prepared.options or t<0:
+            return
+        if t>=cut:
+            affected.add(sid)
+            return
+        station = prepared.antenna_by_id[aid].station_id
+        elevation = prepared.angles[sid,station][t][0]
+        quality = sample.get("quality",0)
+        rate = sample.get("rate_mbps",0)
+        prepared.options[key] = LinkOption(sid,aid,station,band,t,
+            sample.get("elevation_deg",elevation),quality,quality,rate,
+            sample.get("loss_db"),sample.get("margin_db"),rate*STEP_S/8000)
+        restored.add((sid,prepared.minute_day[t]))
+    for bar in parent["coverage_segments"]:
+        for sample in bar["samples"]:
+            t = int((_sample_time(sample)-start).total_seconds()//STEP_S)
+            for link in sample["links"]:
+                account(bar["satellite_id"],link["antenna_id"],link["band"],t,link)
+    for e in parent.get("relay_events",[]):
+        first,last = [int((_parse_utc(e[k])-start).total_seconds()//STEP_S)
+                      for k in ("ready_utc","switch_utc")]
+        for t in range(first,last):
+            account(e["satellite_id"],e["to_antenna_id"],e["band"],t,{})
+    if restored:
+        from .relay_intervals import runs
+        times = defaultdict(set)
+        for sid,_,_,t in prepared.options:
+            key = sid,prepared.minute_day[t]
+            if key in restored:
+                times[key].add(t)
+        for key,values in times.items():
+            prepared.mode_opportunity[key] = len(values)
+            prepared.mode_max_run[key] = max(b-a for a,b in runs(values))
+
+
 def execute_coverage_replan(
     parent_record: dict[str, Any],
     event: ReplanEvent,
@@ -943,7 +1001,9 @@ def execute_coverage_replan(
     cache_state=None,
     compact_response: bool = False,
     method: str | None = None,
+    policy: dict | None = None,
 ) -> dict[str, Any]:
+    policy = policy or {}
     started = monotonic()
     parent_plan = parent_record.get("plan") or {}
     if parent_plan.get("model") != "link_coverage":
@@ -1009,6 +1069,9 @@ def execute_coverage_replan(
         freeze_before = _parse_utc(freeze_before_utc)
     else:
         freeze_before = _parse_utc(event.start_utc)
+    previous_cut = (parent_plan.get("frozen") or {}).get("cutoff_utc")
+    if previous_cut:
+        freeze_before = max(freeze_before,_parse_utc(previous_cut))
     freeze_before = min(max(freeze_before, plan_start), plan_end)
     if freeze_before >= plan_end:
         raise ReplanError("重排时刻已经到达计划结束时间")
@@ -1058,7 +1121,10 @@ def execute_coverage_replan(
         key: max(0, target - frozen_coverage.get(key, 0))
         for key, target in target_by_key.items()
     }
-    relay = parent_plan.get("relay")
+    relay = _replan_policy(parent_plan,policy)
+    dwell = policy.get("min_station_dwell_s")
+    if dwell is None:
+        dwell = int(parent_plan.get("min_station_dwell_s",300))
     # For MBB a standby reservation can cross the freeze before the first
     # payload minute. Keep full-day endpoints and pin the physical prefix.
     orbit_from = plan_start if relay else freeze_before
@@ -1139,6 +1205,8 @@ def execute_coverage_replan(
         "max_station_switches_per_satellite_day",
         parent_params.get("max_station_switches_per_satellite_day", 4),
     )
+    inherited_station_switch_cap = policy.get("max_station_switches_per_satellite_day",
+                                              inherited_station_switch_cap)
     remaining_minutes = int(
         round((plan_end - freeze_before).total_seconds() / STEP_S)
     )
@@ -1153,6 +1221,13 @@ def execute_coverage_replan(
     direct_affected = _affected_satellites(
         parent_plan, event, freeze_before, plan_end, resources
     )
+    prepared = None
+    if relay:
+        prepared = prepare_links(scene, planning_state=planning_solver, resource_state=modified_resources,
+            weather_enabled=weather_enabled,weather_snapshot=modified_weather,
+            high_elevation_enabled=inherited_high_elevation)
+        cut = int((freeze_before-plan_start).total_seconds()//STEP_S)
+        _reconcile_weather(prepared,parent_plan,plan_start,cut,direct_affected)
     if effective_scope == "all":
         adjustable_satellites = {
             satellite.id for satellite in planning_modified.satellites if satellite.enabled
@@ -1188,14 +1263,17 @@ def execute_coverage_replan(
                     lane = link["antenna_id"], link["band"]
                     day[lane] = min(day.get(lane, (minute,))[0], minute), minute + 1
         pinned_edges = defaultdict(list)
+        pinned_events = []
         for e in parent_plan.get("relay_events", []):
             if e["satellite_id"] in locked_assignments or _parse_utc(e["setup_utc"]) < freeze_before:
+                pinned_events.append(e)
                 when = _parse_utc(e["switch_utc"])
                 pinned_edges[e["satellite_id"], _day_of(when)].append((
                     e["from_antenna_id"], e["to_antenna_id"], e["band"],
                     int((when-plan_start).total_seconds() // STEP_S)))
         relay_context = {"runs": runs, "pinned_edges": pinned_edges, "locked": set(locked_assignments),
-                         "cut": int((freeze_before - plan_start).total_seconds() // STEP_S)}
+                         "cut": cut, "pinned_events": pinned_events,
+                         "prior_dwell_s": parent_plan.get("min_station_dwell_s",300)}
     new_plan = solve_link_coverage(
         scene,
         planning_solver,
@@ -1204,6 +1282,7 @@ def execute_coverage_replan(
         hours=remaining_hours,
         relay=relay,
         relay_context=relay_context,
+        prepared=prepared,
         weather_enabled=weather_enabled,
         weather_snapshot=modified_weather,
         method=method,
@@ -1223,7 +1302,7 @@ def execute_coverage_replan(
         continuity_enabled=inherited_continuity,
         allow_cross_station=inherited_cross_station,
         continuous_daily_requirement=inherited_continuous_daily,
-        min_station_dwell_s=int(parent_plan.get("min_station_dwell_s", 300)),
+        min_station_dwell_s=dwell,
         max_station_switches_per_satellite_day=(
             int(inherited_station_switch_cap)
             if inherited_station_switch_cap is not None
@@ -1250,6 +1329,19 @@ def execute_coverage_replan(
                         if t < until}
             if frozen(original) != frozen(future):
                 raise ReplanError("接力重排改变了冻结或锁定链路，已保留原计划")
+        if event.kind in {"gust", "rain"}:
+            name = "阵风" if event.kind == "gust" else "降雨"
+            for row in new_plan["unmet"]:
+                sid = row["satellite_id"]
+                lanes = runs.get((sid, row["date"]), {})
+                lost = any(a < cut < b and prepared.antenna_by_id[aid].station_id == event.station_id
+                           and (sid, aid, band, cut) not in prepared.options
+                           for (aid, band), (a, b) in lanes.items())
+                if lost and cut not in future.get(sid, {}) and row["gap_s"]:
+                    row["reason"] = (f"{name}重排时，原站链路在冻结截止时已不可用，未能无缝接力。"
+                                     "保留已执行部分，当天不拼接恢复后的时段。")
+                    if row["high_elevation_gap_s"]:
+                        row["reason"] += "高仰角时长也未达标。"
         for segment in new_plan["coverage_segments"]:
             segment["samples"] = [x for x in segment["samples"] if _sample_time(x) >= freeze_before]
         for segment in new_plan["antenna_segments"]:
@@ -1266,8 +1358,16 @@ def execute_coverage_replan(
         freeze_before=freeze_before,
         event=event,
     )
+    final_plan["partial"] = bool(final_plan["unmet"])
     if relay:
-        final_plan["relay"] = relay
+        final_plan["link_strategy"] = relay.get("strategy", "relay")
+        final_plan["relay_gain_s"] = relay.get("gain_s", 0)
+        final_plan["optimizer_parameters"].update(link_strategy=relay["strategy"],
+            relay_gain_s=relay["gain_s"], max_solver_seconds=inherited_max_solver_s)
+        final_plan["max_solver_seconds"] = inherited_max_solver_s
+        final_plan["retained_relay_events"] = pinned_events
+        if final_plan["link_strategy"] != "fixed" or pinned_events:
+            final_plan["relay"] = relay
         final_plan["relay_events"] = new_plan["relay_events"]
         final_plan["metrics"]["relay_count"] = len(final_plan["relay_events"])
         final_plan["boundary_validation"] = new_plan["boundary_validation"]

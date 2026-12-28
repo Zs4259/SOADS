@@ -11,7 +11,7 @@
     <link rel="icon" href="/api/v1/schedule/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/api/v1/schedule/static/styles.css" />
     <link rel="stylesheet" href="/api/v1/schedule/static/workbench.css" />
-    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261224-c" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261228-a" />
     <script type="importmap">
       {
         "imports": {
@@ -364,7 +364,7 @@
             <section class="page-heading">
               <div>
                 <h2>智能调度</h2>
-                <p class="lede">每颗星每天只安排一段连续通信，至少 4 小时。满足最低要求后，优先延长全天总有效建链时长。</p>
+                <p class="lede">每星每日只排一段，连续保持 2Ka + 1S。优先满足每日需求，无法排满时保留可用时段并列出缺口。</p>
               </div>
               <div class="heading-actions">
                 <button class="btn btn-ghost" id="history-btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-clock"/></svg>历史计划</button>
@@ -386,11 +386,11 @@
               </div>
               <label class="control">优化方法<select id="schedule-method">
                 <option value="lexicographic">词典序优化</option>
-                <option value="weighted_sum" selected>加权求和</option>
+                <option value="weighted_sum">加权求和</option>
                 <option value="epsilon">ε 约束</option>
                 <option value="pareto_scan">ε约束前沿</option>
-                <option value="nsga2">NSGA-II</option>
-                <option value="nsga3">NSGA-III</option>
+                <option value="nsga2" selected>NSGA-II · 独立排程</option>
+                <option value="nsga3">NSGA-III · 独立排程</option>
               </select></label>
               <label class="control">起始日期<input type="date" id="schedule-date" required min="1900-01-01" max="9998-12-31" /></label>
               <label class="control">时长<select id="schedule-hours">
@@ -440,15 +440,17 @@
               <div class="method-params method-param-group relay-controls">
                 <label class="param-field">建链策略
                   <select id="link-strategy">
-                    <option value="fixed">固定天线连续建链</option>
-                    <option value="relay">多站无缝接力</option>
+                    <option value="auto" selected>必要时接力</option>
+                    <option value="fixed">固定天线</option>
+                    <option value="relay">自由接力</option>
                   </select>
                 </label>
                 <div id="relay-settings" class="method-param-group" hidden>
                   <label class="param-field">每路每日最多接力<input type="number" id="relay-limit" min="0" max="4" required step="1" value="2" />次</label>
                   <label class="param-field">最短驻留<input type="number" id="relay-dwell" min="1" max="60" required step="1" value="30" />分钟</label>
                   <label class="param-field">稳定重叠<input type="number" id="relay-overlap" required min="60" max="1800" step="60" value="60" />秒</label>
-                  <span class="method-param-hint">需支持双站并行接收。新站先建链，稳定后切换主链路，再由旧站拆链。重叠不重复计时。</span>
+                  <label id="relay-gain-field" class="param-field" title="优先补足每日需求。对额外建链时长，每次接力按此分钟数扣减调度收益。">每次接力期望增益<input type="number" id="relay-gain" min="0" max="60" required step="1" value="15" />分钟</label>
+                  <span class="method-param-hint" id="relay-hint"></span>
                 </div>
               </div>
               <details class="advanced-params" id="schedule-advanced">
@@ -488,7 +490,7 @@
                   </div>
                 </header>
                 <div class="board-meta">
-                  <span class="legend"><i class="outage-key"></i>不可用区间</span>
+                  <span class="legend"><i class="outage-key"></i>不可用区间 <span id="handoff-legend" hidden><i></i>先建后拆</span></span>
                   <span id="schedule-time"></span>
                 </div>
                 <div id="weather-legend" class="board-meta" hidden>
@@ -512,6 +514,7 @@
                   <button type="button" data-value="assigned" aria-pressed="true">卫星建链汇总</button>
                   <button type="button" data-value="pending" aria-pressed="false">建链时段明细</button>
                   <button type="button" data-value="errors" aria-pressed="false">未达标卫星</button>
+                  <button type="button" data-value="handoffs" aria-pressed="false">接力明细</button>
                   <button type="button" data-value="outages" aria-pressed="false">维护区间</button>
                   <button type="button" data-value="conflict" aria-pressed="false">冲突提示</button>
                 </div>
@@ -551,7 +554,7 @@
                   <button type="reset" form="event-form" class="text-btn" id="event-reset-btn">重置</button>
                 </header>
                 <label class="control freeze-field">冻结截止（北京时间）<input type="datetime-local" id="freeze-time" required disabled /></label>
-                <label class="control">重排算法
+                <label class="control replan-method-field">重排算法
                   <select id="replan-method">
                     <option value="">继承原计划</option>
                     <option value="lexicographic">词典序优化</option>
@@ -562,6 +565,28 @@
                     <option value="nsga3">NSGA-III</option>
                   </select>
                 </label>
+                <section id="replan-policy" aria-label="重排建链策略">
+                  <label class="control">建链策略
+                    <select id="replan-link-strategy">
+                      <option value="">继承原计划</option>
+                      <option value="auto">必要时接力</option>
+                      <option value="fixed">固定天线</option>
+                      <option value="relay">自由接力</option>
+                    </select>
+                  </label>
+                  <p id="replan-policy-note" aria-live="polite">选择原计划后可单独调整本次重排策略。</p>
+                  <details id="replan-policy-details" hidden>
+                    <summary>接力与驻留参数</summary>
+                    <div class="replan-policy-grid">
+                      <label class="control">最短驻留（分）<input type="number" id="replan-dwell" min="0" max="60" step="1" required value="30"></label>
+                      <label class="control">每路每日接力上限<input type="number" id="replan-limit" min="0" max="4" step="1" required value="2"></label>
+                      <label class="control">稳定重叠（秒）<input type="number" id="replan-overlap" min="60" max="1800" step="60" required value="60"></label>
+                      <label class="control">每星每日换站上限<input type="number" id="replan-switches" min="0" max="100" step="1" placeholder="不限" value="4"></label>
+                      <label class="control">每次期望增益（分）<input type="number" id="replan-gain" min="0" max="60" step="1" required value="15"></label>
+                    </div>
+                  </details>
+                  <p id="replan-lead-note" hidden></p>
+                </section>
                 <form id="event-form">
                   <label class="control">事件类型<select id="event-kind">
                     <option value="rain">强降雨</option><option value="gust">强阵风</option>
@@ -580,10 +605,10 @@
                   <label class="control">备注<textarea id="event-note" rows="2" placeholder="选填"></textarea></label>
                 </form>
                 <p id="event-auto-mode-note" class="event-auto-hint" hidden>
-                  自动识别会扫描当前计划的天气快照；已应用过的强天气仍会显示为“已执行”，未处理的才会进入待执行队列；不会改动手动填写的内容。
+                  自动识别会扫描当前计划的天气快照，将识别到的全部强天气事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
                 </p>
                 <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
-                <p class="wx-note">冻结截止前的安排保持不变。可选择重排算法；未选择时沿用原计划。接力交接和冻结链路继续锁定。</p>
+                <p class="wx-note">冻结前的记录、已开始的接力和未调整卫星保持不变。排不满时保留连续时段，在“未达标”中列出缺口。</p>
                 <div class="event-queue-box">
                   <div class="event-queue-head">
                     <strong>事件队列</strong>
@@ -1473,7 +1498,7 @@
               <div class="field field-check">
                 <span class="inline-note">
                   <span class="inline-note-mark">i</span>
-                  每日连续建链至少 4 小时，可提高最低要求。额外时长只能延长同一段。
+                  每日需求从 4 小时起，额外时长只能延长同一段。未达标时保留可用时段并说明缺口。
                 </span>
               </div>
             </div>

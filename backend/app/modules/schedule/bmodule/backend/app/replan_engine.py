@@ -132,11 +132,22 @@ def _apply_event(
         if event.station_id not in modified_hours:
             raise ReplanError("气象快照中没有该站点")
         changed = 0
-        for row in modified_hours.get(event.station_id, []):
-            row_start = _parse_utc(row["start_utc"])
-            row_end = _parse_utc(row["end_utc"])
-            if row_end <= _parse_utc(event.start_utc) or row_start >= _parse_utc(event.end_utc):
+        revised = []
+        event_start, event_end = _parse_utc(event.start_utc), _parse_utc(event.end_utc)
+        for original in modified_hours.get(event.station_id, []):
+            row_start = _parse_utc(original["start_utc"])
+            row_end = _parse_utc(original["end_utc"])
+            if row_end <= event_start or row_start >= event_end:
+                revised.append(original)
                 continue
+            if row_start < event_start:
+                revised.append({**original, "end_utc": format_utc(event_start)})
+            row = deepcopy(original)
+            row.update(start_utc=format_utc(max(row_start, event_start)),
+                       end_utc=format_utc(min(row_end, event_end)))
+            revised.append(row)
+            if event_end < row_end:
+                revised.append({**original, "start_utc": format_utc(event_end)})
             changed += 1
             row[event.kind] = float(event.parameter)
             row.setdefault("sources", {})[event.kind] = "replan-event"
@@ -144,6 +155,7 @@ def _apply_event(
                 row["rain_period_h"] = 1
         if changed == 0:
             raise ReplanError("事件时间与气象快照没有重叠")
+        modified_hours[event.station_id] = revised
     elif event.kind == "station":
         station = next(
             (item for item in modified_resources.stations if item.id == event.station_id),

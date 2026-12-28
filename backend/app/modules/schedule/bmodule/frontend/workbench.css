@@ -1,4 +1,5 @@
 /* Shared workspace controls */
+#view-schedule .control:has(#schedule-method) { flex-basis:170px; }
 .workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -336,6 +337,16 @@
 #window-detail .properties { margin-top: 0; }
 #window-detail .lede { font-size: 12px; }
 .freeze-field { padding: 14px 18px; border-top: 1px solid var(--line); }
+.replan-method-field { padding: 0 18px 12px; }
+#replan-policy { padding: 0 18px 14px; }
+#replan-policy .control { width: 100%; min-width: 0; }
+#replan-policy input, #replan-policy select { width: 100%; min-width: 0; }
+#replan-policy p { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+#replan-policy #replan-lead-note { color: #875006; background: #fff7e6; padding: 8px 10px; border-radius: 6px; }
+#replan-policy details { margin-top: 8px; font-size: 12px; }
+#replan-policy summary { cursor: pointer; color: #295cc1; font-weight: 600; }
+.replan-policy-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.replan-policy-grid label { font-size: 12px; }
 #event-form[hidden] { display: none; }
 #event-form { display: grid; gap: 16px; padding: 18px; border-top: 1px solid var(--line); }
 .preview { display: flex; flex-direction: column; }
@@ -618,6 +629,17 @@
 .wx-device ul { list-style: none; padding: 0; max-height: 166px; overflow: auto; color: var(--muted); line-height: 1.7; }
 .wx-device li + li { margin-top: 8px; }
 #mode-description.stale { color: #985608; }
+#schedule-anomaly.partial-service:not([hidden]) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 11px 16px;
+  color: #824606; background: #fff9ed; border: 1px solid #f1d698; border-radius: 10px;
+}
+#schedule-anomaly.partial-service button {
+  margin-left: auto; border: 0; background: transparent; color: #784200; font-weight: 650; cursor: pointer;
+}
+#handoff-legend i { display: inline-block; background: #e1a43b; width: 3px; height: 12px; margin: 0 6px; }
+#schedule-sheet .gap-reason { display: block; white-space: normal; min-width: 215px; max-width: 460px; line-height: 1.6; }
+#schedule-tabs { scroll-margin-top: 76px; }
+#relay-settings { flex-wrap: wrap; }
 #schedule-sheet .wx-task { padding: 0; background: none; border: 0; cursor: pointer; font-weight: 650; }
 
 /* Historical plans and dynamic replanning */
@@ -788,9 +810,6 @@
 }
 .event-queue-item strong { color: #334155; }
 .event-queue-item small { color: #64748b; }
-.event-queue-item.executed { border-color: #bbf7d0; background: #f0fdf4; }
-.event-queue-item.executed strong { color: #64748b; }
-.event-queue-item .queue-status { color: #15803d; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .event-queue-item .text-btn { margin-left: auto; }
 .event-queue-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .event-auto-hint {

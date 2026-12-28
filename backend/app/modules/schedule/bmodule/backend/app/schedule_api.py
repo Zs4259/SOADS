@@ -50,6 +50,8 @@ class RelaySettings(BaseModel):
 
 class ScheduleSolveRequest(BaseModel):
     relay: RelaySettings | None = None
+    link_strategy: Literal["auto", "relay", "fixed"] | None = None
+    relay_gain_s: int = Field(default=900, ge=0, le=3600)
     start_utc: str
     hours: int = Field(default=24, ge=1, le=72)
     schedule_model: Literal["legacy_task", "link_coverage"] = "legacy_task"
@@ -117,8 +119,9 @@ class ScheduleSolveRequest(BaseModel):
 @router.get("/coverage-rules", summary="日计划连续建链规则")
 def coverage_rules() -> dict:
     return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
-            "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True,
-            "daily_interval_hours": [24, 48, 72], "direct_nsga_hours": [24, 48, 72]}
+            "pareto_duration_layers": True, "partial_service": True, "relay_paths": True,
+            "replan_link_strategy": True,
+            "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
 
 
 @router.get("/weather", summary="查看调度时段内的有效气象缓存")
@@ -144,11 +147,15 @@ def refresh_weather(
         resources.state(), start, start + timedelta(hours=payload.hours), "force")[0]
 
 
-def _check_daily_contacts(plan: dict, satellites) -> None:
+def _check_daily_contacts(plan: dict, satellites, prepared=None) -> None:
     """Validate the actual bars and minutes before exposing any daily candidate."""
     start, end = parse_utc(plan["start_utc"]), parse_utc(plan["end_utc"])
     step = timedelta(seconds=STEP_S)
     times = {}
+    rows = {(r["satellite_id"], r["date"]): r for r in plan.get("days", [])}
+    if prepared is not None:
+        from .daily_policy import check_handoffs
+        check_handoffs(plan, prepared)
     for bar in plan["coverage_segments"]:
         at = parse_utc(bar["start_utc"])
         for sample in bar["samples"]:
@@ -166,9 +173,19 @@ def _check_daily_contacts(plan: dict, satellites) -> None:
         day = start.astimezone(BEIJING).date()
         while day <= (end - step).astimezone(BEIJING).date():
             minutes = sorted(times.get((sat.id, day), []))
-            if (len(minutes) * STEP_S < max(MIN_DAILY_CONTACT_S, sat.daily_min_link_s)
-                    or any(b - a != step for a, b in zip(minutes, minutes[1:]))):
-                raise HTTPException(409, f"{sat.code} 在 {day} 的建链存在中断或连续时长不足，已取消保存")
+            if any(b - a != step for a, b in zip(minutes, minutes[1:])):
+                raise HTTPException(409, f"{sat.code} 在 {day} 的建链存在中断，已取消保存")
+            row = rows.get((sat.id, day.isoformat()))
+            daily = satellite_day_plan(sat, day.isoformat())
+            required = max(MIN_DAILY_CONTACT_S, (daily or sat).daily_min_link_s)
+            covered = len(minutes)*STEP_S
+            if not rows and prepared is None and covered >= required:
+                day += timedelta(days=1)
+                continue
+            if (not row or row["coverage_s"] != covered or row["longest_chain_s"] != covered
+                    or row["required_s"] != required or row["gap_s"] != max(0, required-covered)
+                    or (covered < required and (not plan.get("partial") or row not in plan["unmet"]))):
+                raise HTTPException(409, f"{sat.code} 在 {day} 的建链时长与缺口记录不一致，已取消保存")
             day += timedelta(days=1)
 
 
@@ -290,6 +307,7 @@ def solve_schedule(
                 continuous_daily_requirement=payload.continuous_daily_requirement,
                 min_station_dwell_s=payload.min_station_dwell_s,
                 relay=payload.relay.model_dump() if payload.relay else None,
+                link_strategy=payload.link_strategy, relay_gain_s=payload.relay_gain_s,
                 daily_requirements=daily_overrides,
                 high_elevation_requirements=high_overrides,
                 high_elevation_thresholds=high_thresholds,
@@ -297,7 +315,7 @@ def solve_schedule(
                     payload.max_station_switches_per_satellite_day
                 ),
             )
-            if plan.get("error") or not plan.get("coverage_segments"):
+            if plan.get("error") or (not plan.get("coverage_segments") and not plan.get("partial")):
                 status = plan.get("solver", {}).get("status", "UNKNOWN")
                 reason = plan.get("error") or "没有满足最短建链及设备占用条件的有效建链段"
                 if getattr(request.app.state, "current_schedule_plan", None):
@@ -319,10 +337,10 @@ def solve_schedule(
             }
             frontier = plan.pop("_frontier_plans", [plan])
             if payload.hours >= 24:
-                _check_daily_contacts(plan, tasks.satellites)
+                _check_daily_contacts(plan, tasks.satellites, prepared)
                 for candidate in frontier:
                     if candidate is not plan:
-                        _check_daily_contacts(candidate, tasks.satellites)
+                        _check_daily_contacts(candidate, tasks.satellites, prepared)
             result = {"plan": plan, "frontier": frontier}
             history_metadata = None
         else:
@@ -375,6 +393,7 @@ def current_schedule(
     request: Request,
     planning: PlanningStore = Depends(get_planning_store),
     resources: ResourceStore = Depends(get_resource_store),
+    summary_only: bool = False,
 ) -> dict:
     plan = getattr(request.app.state, "current_schedule_plan", None)
     if plan is None:
@@ -397,8 +416,18 @@ def current_schedule(
         snapshot, _ = request.app.state.weather_cache.snapshot(
             current_resources, parse_utc(plan["start_utc"]), parse_utc(plan["end_utc"]))
         stale = stale or snapshot["version"] != plan["weather"]["version"]
-    return {
-        "plan": plan,
-        "frontier": getattr(request.app.state, "current_schedule_frontier", []),
-        "stale": stale,
-    }
+    frontier = getattr(request.app.state, "current_schedule_frontier", [])
+    if summary_only:
+        # Chart requests need no Gantt samples or minute-by-minute RF data.
+        summary = (plan.get("solver") or {}).get("pareto_summary")
+        keys = ("method", "optimization_method", "replan", "start_utc", "hours", "weather_enabled", "weather_applied",
+                "quality_enabled", "fairness_enabled")
+        axes = ("total_coverage_s", "coverage_weighted_quality",
+                "opportunity_permille", "optimization_data_mb")
+        return {
+            "plan": {**{k: plan.get(k) for k in keys}, "solver": {"pareto_summary": summary}},
+            "frontier": [{"metrics": {k: (item.get("metrics") or {}).get(k) for k in axes}}
+                         for item in frontier],
+            "stale": stale,
+        }
+    return {"plan": plan, "frontier": frontier, "stale": stale}
