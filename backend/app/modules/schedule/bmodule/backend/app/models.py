@@ -108,43 +108,18 @@ class MaintenanceReport(BaseModel):
         return self
 
 
-class RatePoint(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    margin_db: float = Field(ge=-50, le=100)
-    rate_mbps: float = Field(ge=0)
-
-
-def default_rate_profile() -> list[RatePoint]:
-    return [
-        RatePoint(margin_db=5, rate_mbps=100),
-        RatePoint(margin_db=2, rate_mbps=70),
-        RatePoint(margin_db=0, rate_mbps=40),
-    ]
-
-
 class KaConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     min_elevation_deg: float = Field(default=10, ge=0, le=90)
-    max_data_rate_mbps: float = Field(default=100, ge=0)
     frequency_ghz: float = Field(default=20, ge=1, le=100)
     polarization: Polarization = "H"
-    clear_sky_margin_db: float = Field(default=8, ge=-50, le=50)
-    min_remaining_margin_db: float = Field(default=0, ge=-50, le=50)
-    rate_profile: list[RatePoint] = Field(default_factory=default_rate_profile)
-
-    @field_validator("rate_profile")
-    @classmethod
-    def sort_rate_profile(cls, value: list[RatePoint]) -> list[RatePoint]:
-        return sorted(value, key=lambda point: point.margin_db, reverse=True)
 
 
 class SConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     min_elevation_deg: float = Field(default=5, ge=0, le=90)
-    max_data_rate_mbps: float = Field(default=0, ge=0)
 
 
 class StationFields(BaseModel):
@@ -225,6 +200,9 @@ class AntennaFields(BaseModel):
                 continue
             config = dict(config)
             config.pop("role", None)
+            # Read older resource files without re-emitting retired RF fields.
+            for key in ("max_data_rate_mbps", "rate_profile", "clear_sky_margin_db", "min_remaining_margin_db"):
+                config.pop(key, None)
             if band == "s":
                 config.pop("frequency_ghz", None)
                 config.pop("polarization", None)

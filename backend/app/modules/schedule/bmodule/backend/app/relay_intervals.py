@@ -86,8 +86,6 @@ class RelayIntervals:
                                ceil(e["overlap_s"]/step) for e in (self.context or {}).get("pinned_events",())}
         p, m = owner.prepared, owner.model
         owner.worst = m.new_constant(1000)
-        if owner.fairness_enabled:
-            owner.fairness = m.new_int_var(0, 1000, "fairness")
         availability = defaultdict(lambda: defaultdict(list))
         for sid, aid, band, t in p.options:
             availability[sid, p.minute_day[t]][aid, band].append(t)
@@ -155,9 +153,6 @@ class RelayIntervals:
             gap = m.new_int_var(0, target, "")
             m.add_max_equality(gap, [0, target - duration * step])
             owner.gap[key] = gap
-        opportunity = p.mode_opportunity.get(key, 0)
-        if owner.fairness is not None and opportunity:
-            m.add(owner.fairness * opportunity <= duration * 1000)
 
         # Trim disconnected components shorter than the required contact.
         components = [(a, b) for a, b in runs({t for ts in available.values() for t in ts})
@@ -328,9 +323,9 @@ class RelayIntervals:
                     m.add(x.start > t).only_enforce_if([ok, x.used, before.Not()])
                 terms.append(ok)
         owner.high_coverage[key] = sum(terms) * self.step
-        owner.high_gap[key] = 0
-        if not self.partial:
-            m.add(owner.high_coverage[key] >= high)
+        gap = m.new_int_var(0, high, "")
+        m.add_max_equality(gap, [0, high - owner.high_coverage[key]])
+        owner.high_gap[key] = gap
 
     def _pin(self, owner, key, sat):
         """Reserve every already started acquisition, including in-flight MBB."""
@@ -496,13 +491,9 @@ class RelayIntervals:
         m = owner.model
         # Radices bound all less important terms. Losing even a second of
         # demand cannot be compensated by a change in the other criteria.
-        minimum = m.new_int_var(0, 10000, "min_service_ratio")
+        minimum = owner.shortest if "shortest" in owner.objectives else 0
         reached, high = [], {}
-        for key, duration in self.durations.items():
-            target = owner.demand[key]
-            if target and owner.prepared.mode_max_run.get(key, 0) >= max(
-                    self.dwell, ceil(owner.min_link_duration_s / self.step)):
-                m.add(minimum * target <= duration * self.step * 10000)
+        for key in self.durations:
             met = m.new_bool_var("")
             m.add(owner.gap[key] == 0).only_enforce_if(met)
             m.add(owner.gap[key] > 0).only_enforce_if(met.Not())
@@ -513,16 +504,17 @@ class RelayIntervals:
                 high[key] = credit
         gap = sum(owner.gap.values())
         owner.gap_expr = gap
-        score = (minimum - gap * 10001) * (len(reached) + 1) + sum(reached)
+        score = (minimum - gap * 86401) * (len(reached) + 1) + sum(reached)
         first, status = self._search(owner, score, (owner.deadline - monotonic()) * .46)
         if status not in (cp_model.FEASIBLE, cp_model.OPTIMAL):
             return first, status
         owner.service_phases.append(dict(objective="daily_shortfall", status=owner.status_name(status),
-            gap_s=first.value(gap), min_ratio=first.value(minimum)/10000,
+            gap_s=first.value(gap), shortest_coverage_s=first.value(owner.shortest),
             duration_met=first.value(sum(reached)), time_s=round(first.wall_time, 3)))
         # Do not let a timeout in a secondary pass destroy a valid witness.
         m.add(gap <= first.value(gap))
-        m.add(minimum >= first.value(minimum))
+        if "shortest" in owner.objectives:
+            m.add(minimum >= first.value(minimum))
         m.add(sum(reached) >= first.value(sum(reached)))
         solver, status = self.extend_service(owner, (owner.deadline-monotonic())*.68, sum(high.values()))
         if status == cp_model.UNKNOWN:
@@ -540,7 +532,7 @@ class RelayIntervals:
 
     def add_scores(self, owner, incumbent, deadline):
         # Project onto feasible contact edges and handoff times from the
-        # duration stage. Prefix sums keep the exact minute quality and rate.
+        # duration stage. Prefix sums retain the exact minute elevations.
         self.projections = 1
         p, m = owner.prepared, owner.model
         for key, legs in self.legs.items():
@@ -552,6 +544,13 @@ class RelayIntervals:
                 if start == end:
                     m.add(self.active[key] == 0)
                     continue
+            if owner.flexible:
+                slack = end - start - ceil(owner.demand[key] / self.step)
+                for trim in {1, 5, 15, slack // 4, slack // 2, slack}:
+                    if 0 < trim <= slack:
+                        points.update((start + trim, end - trim))
+                for leg in legs:
+                    points.update((leg.lo, leg.hi))
             if owner.epsilon_slack:
                 total = incumbent.value(owner.coverage_expr) // self.step
                 trims = {1, owner.epsilon_slack//2, owner.epsilon_slack}
@@ -561,27 +560,22 @@ class RelayIntervals:
             for x in legs:
                 if incumbent.value(x.used):
                     points.update((incumbent.value(x.start), incumbent.value(x.end)))
-            ka, s = self.band_weights(p.satellite_by_id[sid])
             for x in legs:
                 values = sorted({x.lo} | {v for v in points if x.lo <= v <= x.hi})
                 if len(values) < 2:
                     m.add(x.used == 0)
                     continue
-                weight = ka if x.band == "Ka" else s
-                q = data = 0
-                rows = [(x.lo, 0, 0)]
+                q = 0
+                rows = [(x.lo, 0)]
                 for a, b in zip(values, values[1:]):
                     for t in range(a, b):
                         opt = p.options[sid, x.aid, x.band, t]
-                        q += round(opt.optimization_quality * 1000 * weight)
-                        data += round(opt.rate_mbps * self.step / 8)
-                    rows.append((b, q, data))
+                        q += round(opt.elevation_deg * 100)
+                    rows.append((b, q))
                 for var, sign in ((x.start, -1), (x.end, 1)):
                     quality = m.new_int_var(0, q, "")
-                    volume = m.new_int_var(0, data, "")
-                    m.add_allowed_assignments([var, quality, volume], rows)
+                    m.add_allowed_assignments([var, quality], rows)
                     owner.quality_expr += sign * quality
-                    owner.data_expr += sign * volume
 
     def selections(self, solver):
         for (sid, day), legs in self.legs.items():

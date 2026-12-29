@@ -8,7 +8,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
-
+from .link_quality import OBJECTIVES, objective_metrics, elevation_quality
 from .link_coverage_engine import (
     BEIJING, MIN_DAILY_CONTACT_S, STEP_S, LinkOption, prepare_links, solve_link_coverage, station_signature,
 )
@@ -77,7 +77,16 @@ def _segment_from_samples(
 ) -> dict[str, Any] | None:
     if not samples:
         return None
-    samples = sorted(samples, key=_sample_time)
+    # Re-evaluate legacy snapshots with the same angular scale without
+    # changing history records or the identities/times of frozen receivers.
+    samples = sorted(deepcopy(samples), key=_sample_time)
+    for sample in samples:
+        links = sample.get("links", [])
+        for link in links:
+            for obsolete in ("rate_mbps", "loss_db", "margin_db"):
+                link.pop(obsolete, None)
+            link["quality"] = round(elevation_quality(link["elevation_deg"]), 4)
+        sample["quality"] = round(sum(x["elevation_deg"] for x in links) / 270, 4)
     issues = []
     for sample in samples:
         links = sample.get("links") or []
@@ -88,10 +97,6 @@ def _segment_from_samples(
         for sample in samples
         if sample.get("quality") is not None
     ]
-    data = 0.0
-    for sample in samples:
-        for link in sample.get("links") or []:
-            data += float(link.get("rate_mbps") or 0) * STEP_S / 8000.0
     switch_count = 0
     switches = []
     previous = None
@@ -125,7 +130,6 @@ def _segment_from_samples(
         "avg_quality": round(sum(qualities) / len(qualities), 4) if qualities else None,
         "min_quality": round(min(qualities), 4) if qualities else None,
         "max_quality": round(max(qualities), 4) if qualities else None,
-        "data_volume_gb": round(data, 3),
         "samples": deepcopy(samples),
     }
 
@@ -148,15 +152,13 @@ def _at_or_before(samples: list[dict[str, Any]], end: datetime) -> list[dict[str
 
 def _coverage_map(
     segments: list[dict[str, Any]],
-) -> tuple[dict[tuple[str, str], int], dict[str, float]]:
+) -> dict[tuple[str, str], int]:
     coverage: dict[tuple[str, str], int] = defaultdict(int)
-    data: dict[str, float] = defaultdict(float)
     for segment in segments:
         for sample in segment.get("samples") or []:
             day = _day_of(_sample_time(sample))
             coverage[(segment["satellite_id"], day)] += STEP_S
-        data[segment["satellite_id"]] += float(segment.get("data_volume_gb") or 0)
-    return dict(coverage), dict(data)
+    return dict(coverage)
 
 
 def _parent_future_assignments(
@@ -469,8 +471,8 @@ def _build_player_plan(
             current[key] += STEP_S
             longest[key] = max(longest[key], current[key])
             last_end[key] = at + timedelta(seconds=STEP_S)
-    frozen_cov, _ = _coverage_map(frozen_segments)
-    new_cov, _ = _coverage_map(new_segments)
+    frozen_cov = _coverage_map(frozen_segments)
+    new_cov = _coverage_map(new_segments)
     high_by_key = _high_elevation_map(coverage_segments, satellite_by_id)
 
     # Recompute the final day table from the merged segments.
@@ -511,6 +513,8 @@ def _build_player_plan(
             or (new_row or {}).get("high_elevation_required_s")
             or 0
         )
+        if not new_plan.get("high_elevation_enabled", True):
+            high_target = 0
         high_cov = high_by_key.get(key, 0)
         high_gap = max(0, high_target - high_cov)
         # Full-day replanning recomputes weather availability, including zero.
@@ -629,9 +633,6 @@ def _build_player_plan(
                 "avg_quality": round(sum(quality_values) / len(quality_values), 4)
                 if quality_values
                 else None,
-                "data_volume_gb": round(
-                    sum(float(segment.get("data_volume_gb") or 0) for segment in segments), 3
-                ),
                 "days": day_rows,
                 "status": "达标"
                 if all(
@@ -661,18 +662,6 @@ def _build_player_plan(
         min(row["coverage_s"], row["required_s"]) / row["required_s"]
         for row in governed
         if row["required_s"] > 0
-    ]
-    fairness_values = [
-        min(1.0, row["coverage_s"] / row["opportunity_s"])
-        for row in final_days
-        if row["opportunity_s"] > 0
-    ]
-    fairness_metric = (
-        round(min(fairness_values), 4) if fairness_values else None
-    )
-    data_volume = sum(row["data_volume_gb"] for row in satellite_rows)
-    quality_rows = [
-        row["avg_quality"] for row in satellite_rows if row["avg_quality"] is not None
     ]
     frozen_summary = [
         {
@@ -733,15 +722,12 @@ def _build_player_plan(
             continue
         before_quality = old.get("avg_quality")
         after_quality = row.get("avg_quality")
-        before_data = float(old.get("data_volume_gb") or 0.0)
-        after_data = float(row.get("data_volume_gb") or 0.0)
         before_switches = int(old.get("switch_count") or 0)
         after_switches = int(row.get("switch_count") or 0)
         before_chains = int(old.get("chain_count") or 0)
         after_chains = int(row.get("chain_count") or 0)
         if (
             before_quality != after_quality
-            or round(before_data, 3) != round(after_data, 3)
             or before_switches != after_switches
             or before_chains != after_chains
         ):
@@ -755,8 +741,6 @@ def _build_player_plan(
                     "after_coverage_s": int(row.get("coverage_s") or 0),
                     "before_quality": before_quality,
                     "after_quality": after_quality,
-                    "before_data_gb": before_data,
-                    "after_data_gb": after_data,
                     "before_switch_count": before_switches,
                     "after_switch_count": after_switches,
                     "before_chain_count": before_chains,
@@ -812,7 +796,7 @@ def _build_player_plan(
         "method": new_plan.get("method") or parent_plan.get("method") or "lexicographic",
         "optimizer": new_plan.get("optimizer") or new_plan.get("method") or "lexicographic",
         "optimization_method": new_plan.get("method") or parent_plan.get("method") or "lexicographic",
-        "optimization_weights": new_plan.get("optimization_weights") or parent_plan.get("optimization_weights") or {},
+        "optimization_weights": new_plan.get("optimization_weights") or {},
         "epsilon": new_plan.get("epsilon", parent_plan.get("epsilon", 0.02)),
         "continuous_daily_requirement": new_plan.get(
             "continuous_daily_requirement",
@@ -826,7 +810,7 @@ def _build_player_plan(
         "min_link_duration_s": new_plan.get("min_link_duration_s", parent_plan.get("min_link_duration_s", 300)),
         "max_solver_seconds": new_plan.get("max_solver_seconds", parent_plan.get("max_solver_seconds", 30)),
         "quality_enabled": new_plan.get("quality_enabled", True),
-        "fairness_enabled": new_plan.get("fairness_enabled", True),
+        "objectives": new_plan.get("objectives", list(OBJECTIVES)),
         "high_elevation_enabled": new_plan.get("high_elevation_enabled", True),
         "continuity_enabled": new_plan.get("continuity_enabled", True),
         "allow_cross_station": new_plan.get("allow_cross_station", True),
@@ -848,7 +832,7 @@ def _build_player_plan(
         "weather_enabled": bool(parent_plan.get("weather_applied")),
         "weather_requested": bool(parent_plan.get("weather_applied")),
         "weather_applied": bool(parent_plan.get("weather_applied")),
-        "weather_note": parent_plan.get("weather_note"),
+        "weather_note": new_plan.get("weather_note"),
         "weather": parent_plan.get("weather"),
         "orbit_source": parent_plan.get("orbit_source"),
         "orbit_source_note": parent_plan.get("orbit_source_note"),
@@ -882,14 +866,8 @@ def _build_player_plan(
             "longest_chain_s": max(
                 (int(row["longest_chain_s"]) for row in satellite_rows), default=0
             ),
-            "average_quality": round(sum(quality_rows) / len(quality_rows), 4)
-            if quality_rows
-            else None,
-            "data_volume_gb": round(data_volume, 3),
+            **objective_metrics(final_days, coverage_segments),
             "worst_satisfaction_ratio": round(min(ratios), 4) if ratios else 1.0,
-            "demand_fairness": round(min(ratios), 4) if ratios else 1.0,
-            "fairness": fairness_metric,
-            "opportunity_fairness": fairness_metric,
             "no_opportunity_satellite_days": sum(
                 1 for row in governed if row.get("no_opportunity")
             ),
@@ -935,7 +913,7 @@ def _replan_policy(parent, policy):
     strategy = policy.get("link_strategy") or parent.get("link_strategy") or (
         "relay" if prior else "fixed")
     if parent.get("hours") not in (24,48,72) or _parse_utc(parent["start_utc"]).astimezone(BEIJING).time() != datetime.min.time():
-        if policy:
+        if policy.get("link_strategy") or policy.get("relay"):
             raise ReplanError("选择建链策略需要从北京时间零点开始的完整日计划")
         return prior or None
     config = {**prior, **(policy.get("relay") or {})}
@@ -962,11 +940,9 @@ def _reconcile_weather(prepared, parent, start, cut, affected):
             return
         station = prepared.antenna_by_id[aid].station_id
         elevation = prepared.angles[sid,station][t][0]
-        quality = sample.get("quality",0)
-        rate = sample.get("rate_mbps",0)
-        prepared.options[key] = LinkOption(sid,aid,station,band,t,
-            sample.get("elevation_deg",elevation),quality,quality,rate,
-            sample.get("loss_db"),sample.get("margin_db"),rate*STEP_S/8000)
+        quality = elevation_quality(sample.get("elevation_deg", elevation))
+        prepared.options[key] = LinkOption(sid, aid, station, band, t,
+            sample.get("elevation_deg", elevation), quality, quality)
         restored.add((sid,prepared.minute_day[t]))
     for bar in parent["coverage_segments"]:
         for sample in bar["samples"]:
@@ -1017,7 +993,9 @@ def execute_coverage_replan(
     # in the antenna/weather legend (which expects blocks to exist).
     parent_weather = parent_plan.get("weather") or parent_record.get("weather_snapshot")
     weather_enabled = bool(parent_plan.get("weather_applied"))
-    if event.kind in {"rain", "gust"} and not weather_enabled:
+    if event.kind == "rain":
+        raise ReplanError("降雨仅作气象记录，已取消雨衰计算。请使用阵风或设备停用事件。")
+    if event.kind == "gust" and not weather_enabled:
         raise ReplanError("几何覆盖计划没有气象快照，不能应用天气事件")
     if event.kind == "task":
         raise ReplanError("覆盖模型不支持临时任务事件，请使用每日建链需求事件")
@@ -1087,7 +1065,7 @@ def execute_coverage_replan(
         )
         if rebuilt:
             frozen_segments.append(rebuilt)
-    frozen_coverage, _ = _coverage_map(frozen_segments)
+    frozen_coverage = _coverage_map(frozen_segments)
     satellite_by_id_for_high = {
         satellite.id: satellite for satellite in planning.satellites
     }
@@ -1112,6 +1090,14 @@ def execute_coverage_replan(
         )
         for row in parent_plan.get("days") or []
     }
+    if policy.get("high_elevation_enabled") and not parent_plan.get("high_elevation_enabled", True):
+        from .planning_models import satellite_day_plan
+        for key in parent_high_targets:
+            satellite = satellite_by_id_for_high.get(key[0])
+            if satellite:
+                configured = satellite_day_plan(satellite, key[1]) or satellite
+                parent_high_targets[key] = int(configured.high_elevation_min_duration_s or 0)
+                parent_high_thresholds[key] = configured.high_elevation_min_deg
     remaining_high_targets = {
         key: max(0, target - frozen_high.get(key, 0))
         for key, target in parent_high_targets.items()
@@ -1158,12 +1144,29 @@ def execute_coverage_replan(
     method = method or inherited_method
     if method not in {"lexicographic", "weighted_sum", "epsilon", "pareto_scan", "nsga2", "nsga3"}:
         method = "lexicographic"
-    inherited_weights = parent_plan.get("optimization_weights") or parent_params.get("weights") or None
+    prior = parent_plan.get("objectives") or []
+    current = bool(prior) and set(prior) <= set(OBJECTIVES) and "shortest_coverage_s" in parent_plan["metrics"]
+    objectives = policy.get("objectives") or (prior if current else OBJECTIVES)
+    if len(set(objectives)) != len(objectives):
+        raise ReplanError("优化目标不能重复")
+    inherited_weights = policy.get("coverage_weights")
+    if inherited_weights is None and current and inherited_method == "weighted_sum":
+        inherited_weights = parent_plan.get("optimization_weights") or parent_params.get("weights")
+    if method == "weighted_sum":
+        defaults = {"coverage": 50, "shortest": 30, "quality": 20}
+        active = ["coverage" if k == "duration" else k for k in objectives]
+        inherited_weights = {**defaults, **(inherited_weights or {})}
+        if not any(inherited_weights[k] > 0 for k in active):
+            if policy.get("coverage_weights") is not None:
+                raise ReplanError("已选目标的权重之和必须大于 0")
+            inherited_weights = defaults
     inherited_epsilon = float(
         parent_plan.get("epsilon")
         if parent_plan.get("epsilon") is not None
         else parent_params.get("epsilon", 0.02)
     )
+    if policy.get("coverage_epsilon") is not None:
+        inherited_epsilon = policy["coverage_epsilon"]
     inherited_min_link_s = int(
         parent_plan.get("min_link_duration_s")
         or parent_params.get("min_link_duration_s")
@@ -1173,12 +1176,6 @@ def execute_coverage_replan(
         parent_plan.get("max_solver_seconds")
         or parent_params.get("max_solver_seconds")
         or 30
-    )
-    inherited_quality = bool(
-        parent_plan.get("quality_enabled", parent_params.get("quality_enabled", True))
-    )
-    inherited_fairness = bool(
-        parent_plan.get("fairness_enabled", parent_params.get("fairness_enabled", True))
     )
     inherited_high_elevation = bool(
         parent_plan.get(
@@ -1195,6 +1192,10 @@ def execute_coverage_replan(
             "allow_cross_station", parent_params.get("allow_cross_station", True)
         )
     )
+    if policy.get("high_elevation_enabled") is not None:
+        inherited_high_elevation = policy["high_elevation_enabled"]
+    if policy.get("allow_cross_station") is not None:
+        inherited_cross_station = policy["allow_cross_station"]
     inherited_continuous_daily = bool(
         parent_plan.get(
             "continuous_daily_requirement",
@@ -1292,12 +1293,11 @@ def execute_coverage_replan(
         random_seed=parent_params.get("random_seed", 13),
         min_link_duration_s=inherited_min_link_s,
         max_solver_seconds=inherited_max_solver_s,
+        objectives=objectives,
         weights=inherited_weights,
-                daily_requirements=target_by_key if relay else remaining_targets,
-                high_elevation_requirements=parent_high_targets if relay else remaining_high_targets,
-                high_elevation_thresholds=parent_high_thresholds,
-        quality_enabled=inherited_quality,
-        fairness_enabled=inherited_fairness,
+        daily_requirements=target_by_key if relay else remaining_targets,
+        high_elevation_requirements=parent_high_targets if relay else remaining_high_targets,
+        high_elevation_thresholds=parent_high_thresholds,
         high_elevation_enabled=inherited_high_elevation,
         continuity_enabled=inherited_continuity,
         allow_cross_station=inherited_cross_station,

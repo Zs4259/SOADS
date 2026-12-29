@@ -22,7 +22,7 @@ def axis(values, steps):
 
 
 def grid(anchors, steps, certified):
-    """The first (unrestricted data) cell is already evaluated by the caller."""
+    """The unrestricted duration anchor has already been evaluated."""
     if certified and anchors and tuple(map(max, zip(*anchors))) in anchors:
         # A single witness attains all certified optima in this model.
         return [0], [0]
@@ -30,8 +30,8 @@ def grid(anchors, steps, certified):
             axis([f for _, f, _ in anchors], steps))
 
 
-def scan_order(quality, fairness):
+def scan_order(quality, shortest):
     """Sample the two free edges first, alternating axes to protect small budgets."""
-    cells = [(i, j) for i in range(len(quality)) for j in range(len(fairness)) if i or j]
+    cells = [(i, j) for i in range(len(quality)) for j in range(len(shortest)) if i or j]
     cells.sort(key=lambda ij: (min(ij) > 0, sum(ij), ij[0]))
-    return [(quality[i], fairness[j]) for i, j in cells]
+    return [(quality[i], shortest[j]) for i, j in cells]

@@ -71,8 +71,6 @@ class ReplanIntervals(DailyIntervals):
             owner.gap[key] = owner.coverage[key] = 0
             owner.continuity_required_days.add(key)
             owner.continuity_constrained_days.add(key)
-            if owner.fairness is not None and owner.prepared.mode_opportunity.get(key, 0):
-                model.add(owner.fairness == 0)
             return
         if continuing:
             available = {lane: available.get(lane, ()) for lane in prior}

@@ -47,7 +47,6 @@ class ReplanEvent(BaseModel):
     min_service_duration_s: int | None = Field(default=None, ge=1, le=86400)
     required_ka_count: int = Field(default=2, ge=0, le=8)
     required_s_count: int = Field(default=1, ge=0, le=8)
-    data_volume_gb: float = Field(default=0, ge=0)
 
     @field_validator("start_utc", "end_utc")
     @classmethod
@@ -214,7 +213,6 @@ def _apply_event(
                 min_service_duration_s=min_service,
                 required_ka_count=event.required_ka_count,
                 required_s_count=event.required_s_count,
-                data_volume_gb=event.data_volume_gb,
                 allowed_station_ids=[],
                 notes=reason,
                 created_at=_now_utc(),
@@ -254,7 +252,7 @@ def _build_weather_summary(
                 "complete_hours": sum(
                     1
                     for row in selected
-                    if row.get("gust") is not None and row.get("rain") is not None
+                    if row.get("gust") is not None
                 ),
             }
         )
@@ -288,8 +286,6 @@ def _to_segments(item: dict[str, Any]) -> list[dict[str, Any]]:
             "start_utc": item["start_utc"],
             "end_utc": item["end_utc"],
             "duration_s": int(item.get("duration_s") or 0),
-            "data_gb": float(item.get("data_gb") or 0),
-            "rate_mbps": float(item.get("rate_mbps") or 0),
             "station_ids": deepcopy(item.get("station_ids") or []),
             "station_names": deepcopy(item.get("station_names") or []),
             "assignments": deepcopy(item.get("assignments") or []),
@@ -301,7 +297,6 @@ def _summarize_segments(segments: list[dict[str, Any]], base: dict[str, Any]) ->
     if not segments:
         return base
     total_duration = sum(int(seg.get("duration_s") or 0) for seg in segments)
-    total_data = sum(float(seg.get("data_gb") or 0) for seg in segments)
     station_ids = sorted(
         {station for seg in segments for station in (seg.get("station_ids") or [])}
     )
@@ -324,8 +319,6 @@ def _summarize_segments(segments: list[dict[str, Any]], base: dict[str, Any]) ->
         start_utc=min(seg["start_utc"] for seg in segments),
         end_utc=max(seg["end_utc"] for seg in segments),
         duration_s=total_duration,
-        data_gb=round(total_data, 4),
-        rate_mbps=round(total_data * 8000 / total_duration, 4) if total_duration else 0.0,
         station_ids=station_ids,
         station_names=station_names,
         station_count=len(station_ids),
@@ -357,15 +350,7 @@ def _frozen_prefix(
         if clipped_end <= seg_start:
             continue
         original = deepcopy(segment)
-        original_duration = int(original.get("duration_s") or 0)
         new_duration = int((clipped_end - seg_start).total_seconds())
-        if original_duration > 0:
-            original["data_gb"] = round(
-                float(original.get("data_gb") or 0)
-                * new_duration
-                / original_duration,
-                4,
-            )
         original["end_utc"] = format_utc(clipped_end)
         original["duration_s"] = new_duration
         segments.append(original)
@@ -657,10 +642,6 @@ def _update_metrics(
         "scheduled_tasks": len(scheduled_ids),
         "p1_total": len(p1_tasks),
         "p1_scheduled": len(p1_ids),
-        "total_data_gb": round(
-            sum(float(item.get("data_gb") or 0) for item in plan.get("assigned") or []),
-            4,
-        ),
         "multi_station_tasks": sum(
             1
             for item in plan.get("assigned") or []
@@ -708,7 +689,6 @@ def _freeze_and_plan_tasks(
         item = parent_by_task.get(task.id)
         supported = False
         remaining_s = int(task.min_service_duration_s)
-        remaining_data_gb = float(task.data_volume_gb)
         if item is not None:
             start = _parse_utc(item["start_utc"])
             if start < freeze_before:
@@ -723,17 +703,12 @@ def _freeze_and_plan_tasks(
                         "end_utc": frozen["end_utc"],
                         "duration_s": frozen["duration_s"],
                         "frozen_duration_s": frozen["frozen_duration_s"],
-                        "data_gb": float(frozen.get("data_gb") or 0),
                     }
                     executed = int(frozen["frozen_duration_s"])
-                    remaining_data_gb = max(
-                        0.0,
-                        float(task.data_volume_gb) - float(frozen.get("data_gb") or 0),
-                    )
                     remaining_service = max(0, int(task.min_service_duration_s) - executed)
                     # A continuous-tracking task must get a new uninterrupted
                     # service window after an interruption. A resumable task can
-                    # finish the remaining service duration and data.
+                    # finish the remaining service duration.
                     remaining_s = (
                         int(task.min_service_duration_s)
                         if task.resume_mode == "continuous" and remaining_service > 0
@@ -757,7 +732,6 @@ def _freeze_and_plan_tasks(
                 update={
                     "earliest_start_utc": format_utc(earliest),
                     "min_service_duration_s": remaining_s,
-                    "data_volume_gb": remaining_data_gb,
                     "updated_at": _now_utc(),
                 }
             )
@@ -961,10 +935,6 @@ def execute_replan(
         task = task_by_id.get(item.get("task_id"))
         if task is not None:
             item["resume_mode"] = task.resume_mode
-            item["requested_data_gb"] = float(task.data_volume_gb)
-        frozen_info = frozen_by_task.get(item.get("task_id"))
-        if frozen_info:
-            item["executed_data_gb"] = float(frozen_info.get("data_gb") or 0)
     _update_metrics(plan, modified_tasks, frozen_by_task)
     stability = _stability_metrics(parent_plan, plan)
     plan["stability"] = stability

@@ -28,10 +28,30 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+_RETIRED = frozenset({
+    "max_data_rate_mbps", "rate_profile", "rate_mbps", "avg_rate_mbps",
+    "loss_db", "margin_db", "clear_sky_margin_db", "min_remaining_margin_db",
+    "data_volume_gb", "total_data_volume_gb", "total_data_gb", "data_gb",
+    "requested_data_gb", "executed_data_gb", "before_data_gb", "after_data_gb",
+    "ka_data_mode", "data_volume",
+})
+
+
+def _read_legacy_object(row):
+    for key in _RETIRED.intersection(row):
+        del row[key]
+    if "data" in row and "completion" in row and "priority" in row:
+        del row["data"]
+    return row
+
+
+
 def _parse(value: str | None) -> Any:
     if not value:
         return None
     try:
+        if any(marker in value for marker in ('_mbps"', '_gb"', 'margin_db"', 'loss_db"', '"data":')):
+            return json.loads(value, object_hook=_read_legacy_object)
         return json.loads(value)
     except (TypeError, ValueError):
         return None
@@ -395,7 +415,6 @@ class PlanHistoryStore:
                         "gap_s": metrics.get("total_gap_s", 0),
                         "satisfied_days": metrics.get("satisfied_satellite_days", 0),
                         "governed_days": metrics.get("governed_satellite_days", 0),
-                        "data_volume_gb": metrics.get("data_volume_gb", 0),
                         "average_quality": metrics.get("average_quality"),
                     },
                 }

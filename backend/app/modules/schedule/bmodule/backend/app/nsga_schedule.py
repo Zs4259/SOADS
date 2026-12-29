@@ -30,20 +30,6 @@ def _direct_eligible(owner) -> bool:
     )
 
 
-def _priority_weights(sat) -> tuple[float, float]:
-    priority = getattr(sat, "link_priority", None)
-    if priority is None:
-        ka1 = ka2 = 2
-        s = 1
-    else:
-        ka1, ka2, s = int(priority.ka1), int(priority.ka2), int(priority.s)
-    ka = (ka1 + ka2) / 2.0
-    total = 2.0 * ka + s
-    if total <= 0:
-        return 0.4, 0.2
-    return ka / total, s / total
-
-
 def _switch_seconds(antenna, source, target) -> int:
     delta = abs(source[1] - target[1])
     if antenna.azimuth_min_deg == 0 and antenna.azimuth_max_deg == 360:
@@ -88,15 +74,7 @@ class ScheduleEvaluator:
             )
             for key in self.keys
         }
-        self.opportunity = {
-            key: float(self.prepared.mode_opportunity.get(key, 0) or 0) * 60.0
-            for key in self.keys
-        }
-        self.coverage_floor = (
-            int(owner.coverage_phase.get("value", 0))
-            if owner.coverage_phase
-            else 0
-        )
+        self.coverage_floor = 0  # daily minima are enforced separately
 
     def add_bundle_lanes(self, bundle):
         for key, lanes in bundle.items():
@@ -111,12 +89,11 @@ class ScheduleEvaluator:
         sat = self.prepared.satellite_by_id[sid]
         first = self.first[key]
         span = self.span[key]
-        qweight = _priority_weights(sat)[0 if band == "Ka" else 1]
+        qweight = 1 / 3
         times = self.intervals.availability.get(key, {}).get((aid, band), ())
         mask = 0
         high_mask = 0
         qvals = [0] * span
-        dvals = [0] * span
         threshold = self.owner.high_elevation_threshold(sat, day)
         for t in times:
             local = t - first
@@ -126,15 +103,13 @@ class ScheduleEvaluator:
             if option is None:
                 continue
             mask |= 1 << local
-            qvals[local] = option.optimization_quality * qweight
-            dvals[local] = option.data_gb_per_minute
+            qvals[local] = round(option.elevation_deg * 100) / 9000 * qweight
             if option.elevation_deg >= threshold:
                 high_mask |= 1 << local
-        q, d = [0], [0]
+        q = [0]
         for i in range(span):
             q.append(q[-1] + qvals[i])
-            d.append(d[-1] + dvals[i])
-        value = (mask, high_mask, q, d)
+        value = (mask, high_mask, q)
         self.lane[cache_key] = value
         return value
 
@@ -150,10 +125,9 @@ class ScheduleEvaluator:
         scheduled_minutes = 0
         coverage_s = 0
         quality_sum = 0.0
-        data_sum = 0.0
         violation = 0
         antenna_records = defaultdict(list)
-        fairness_values = []
+        lengths = []
         first, span = {k: self.first[k] for k in self.keys}, {k: self.span[k] for k in self.keys}
         for i, key in enumerate(self.keys):
             local_start = int(round(float(x[3 * i])))
@@ -175,7 +149,7 @@ class ScheduleEvaluator:
             info = self._bundle_info(key, bundle)
             valid_mask = (1 << span[key]) - 1
             high_mask = valid_mask
-            for _, _, lmask, lhigh, _, _ in info:
+            for _, _, lmask, lhigh, _ in info:
                 valid_mask &= lmask
                 high_mask &= lhigh
             if range_mask & ~valid_mask:
@@ -193,9 +167,8 @@ class ScheduleEvaluator:
                     violation += 1
             sid = key[0]
             sat = self.prepared.satellite_by_id[sid]
-            for aid, band, _, _, qprefix, dprefix in info:
+            for aid, band, _, _, qprefix in info:
                 quality_sum += qprefix[local_end] - qprefix[local_start]
-                data_sum += dprefix[local_end] - dprefix[local_start]
             for aid in {aid for aid, _ in bundle}:
                 antenna = self.prepared.antenna_by_id[aid]
                 service_start = (first_global + local_start) * 60
@@ -210,9 +183,7 @@ class ScheduleEvaluator:
                         sid,
                     )
                 )
-            opportunity = self.opportunity[key]
-            if opportunity > 0:
-                fairness_values.append(min(1.0, length * 60 / opportunity))
+            lengths.append(length * 60)
         if coverage_s < self.coverage_floor:
             violation += 1
         # antenna interval exclusivity and exact inter-satellite turning time
@@ -236,21 +207,9 @@ class ScheduleEvaluator:
                 if right[0] - left[1] < required:
                     violation += 1
         avg_quality = quality_sum / scheduled_minutes if scheduled_minutes else 0.0
-        fairness = min(fairness_values) if fairness_values else 1.0
-        if self.owner.fairness_enabled:
-            fairness = fairness if fairness_values else 0.0
-        else:
-            fairness = 0.5
-        values = {
-            2: -avg_quality if self.owner.quality_enabled else 0.0,
-            3: -fairness,
-            4: -data_sum,
-        }
-        return [values[index] for index in self._active], violation, {
-            "coverage_s": coverage_s,
-            "average_quality": avg_quality,
-            "fairness": fairness,
-            "data_volume_gb": data_sum,
+        shortest = min(lengths, default=0)
+        return [-coverage_s, -shortest, -avg_quality], violation, {
+            "coverage_s": coverage_s, "shortest_coverage_s": shortest, "average_quality": avg_quality,
         }
 
     def set_active(self, active):
@@ -272,12 +231,7 @@ def solve_schedule_nsga(owner, method: str):
 
     intervals = owner.intervals
     keys = [(sat.id, day) for sat in owner.prepared.satellites for day in owner.prepared.days]
-    active = [4]
-    if owner.quality_enabled:
-        active.append(2)
-    if owner.fairness_enabled:
-        active.append(3)
-    active.sort()
+    active = owner.active
 
     def extract(solver):
         gene = []
@@ -301,12 +255,7 @@ def solve_schedule_nsga(owner, method: str):
     rng = np.random.default_rng(owner.random_seed)
     for _ in range(1, seed_limit):
         weights = {
-            "demand": 0.05 + 1.95 * float(rng.random()),
-            "coverage": 0.05 + 1.95 * float(rng.random()),
-            "fairness": 0.05 + 1.95 * float(rng.random()),
-            "quality": 0.05 + 1.95 * float(rng.random()),
-            "stability": 0.05 + 1.95 * float(rng.random()),
-            "data": 0.05 + 1.95 * float(rng.random()),
+            k: 0.05 + 1.95 * float(rng.random()) for k in ("coverage","shortest","quality")
         }
         remaining = (owner.deadline - monotonic()) if owner.deadline else 1.0
         if remaining <= .02:
@@ -382,7 +331,7 @@ def solve_schedule_nsga(owner, method: str):
         "reference_directions": owner.nsga_population if method == "nsga3" else 0,
         "genotype": "schedule_genes",
         "decoder": "direct",
-        "objectives": [["gap", "duration", "quality", "fairness", "data", "starts"][i] for i in active],
+        "objectives": list(owner.objectives),
         "trace": [],
     }
     archive = {}
@@ -401,6 +350,7 @@ def solve_schedule_nsga(owner, method: str):
             owner.evolution["evaluations"] += 1
             gene = decode(x)
             F, violation, _ = evaluator.evaluate(x, bundles)
+            F = [F[i] for i in active]
             out["F"] = np.asarray(F, dtype=float)
             out["G"] = np.asarray([float(violation)])
             if violation == 0:
@@ -415,7 +365,7 @@ def solve_schedule_nsga(owner, method: str):
     def completed_generation(algo):
         owner.evolution["completed_generations"] = int(algo.n_gen)
 
-    if method == "nsga3":
+    if method == "nsga3" and len(active) > 1:
         n = len(active)
         partitions = 2
         from math import comb

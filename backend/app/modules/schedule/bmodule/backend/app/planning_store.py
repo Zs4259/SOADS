@@ -69,7 +69,6 @@ class PlanningStore:
             task_count=len(tasks),
             enabled_task_count=sum(1 for task in tasks if task.enabled),
             p1_task_count=sum(1 for task in tasks if task.priority == "P1"),
-            total_data_volume_gb=round(sum(task.data_volume_gb for task in tasks), 3),
             satellites_with_tasks=len({task.satellite_id for task in tasks}),
             total_daily_min_link_s=sum(satellite.daily_min_link_s for satellite in satellites),
             enabled_daily_min_link_s=sum(

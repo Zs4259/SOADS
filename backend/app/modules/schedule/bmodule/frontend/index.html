@@ -11,7 +11,7 @@
     <link rel="icon" href="/api/v1/schedule/static/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/api/v1/schedule/static/styles.css" />
     <link rel="stylesheet" href="/api/v1/schedule/static/workbench.css" />
-    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261228-a" />
+    <link rel="stylesheet" href="/api/v1/schedule/static/embed.css?v=20261229-a" />
     <script type="importmap">
       {
         "imports": {
@@ -381,16 +381,13 @@
                 <label class="switch-row" for="schedule-weather">
                   <input id="schedule-weather" type="checkbox" />
                   <span class="switch"></span>
-                  <span>叠加气象约束</span>
+                  <span>阵风保护</span>
                 </label>
               </div>
               <label class="control">优化方法<select id="schedule-method">
-                <option value="lexicographic">词典序优化</option>
                 <option value="weighted_sum">加权求和</option>
-                <option value="epsilon">ε 约束</option>
                 <option value="pareto_scan">ε约束前沿</option>
                 <option value="nsga2" selected>NSGA-II · 独立排程</option>
-                <option value="nsga3">NSGA-III · 独立排程</option>
               </select></label>
               <label class="control">起始日期<input type="date" id="schedule-date" required min="1900-01-01" max="9998-12-31" /></label>
               <label class="control">时长<select id="schedule-hours">
@@ -403,27 +400,34 @@
                 <button class="btn btn-ghost" id="weather-view" type="button" disabled>逐站预报</button>
                 <button class="btn btn-ghost" id="weather-update" type="button">更新预报</button>
               </div>
+              <section class="goal-editor" id="schedule-goals" aria-label="优化目标">
+                <div class="goal-head"><strong>优化目标</strong><span id="schedule-goal-note" aria-live="polite"></span></div>
+                <div class="goal-options">
+                  <div class="goal-option">
+                    <label title="累计所有卫星每日有效建链时长"><input type="checkbox" data-goal="duration" checked><span>总建链时长</span></label>
+                    <label class="goal-weight" hidden>权重<input id="coverage-weight-coverage" type="number" min="0" max="100" step="any" required value="50" aria-label="总建链时长权重"></label>
+                  </div>
+                  <div class="goal-option">
+                    <label title="所有卫星日取最小值，未排入按 0 计"><input type="checkbox" data-goal="shortest" checked><span>最短日建链时长</span></label>
+                    <label class="goal-weight" hidden>权重<input id="coverage-weight-shortest" type="number" min="0" max="100" step="any" required value="30" aria-label="最短日建链时长权重"></label>
+                  </div>
+                  <div class="goal-option">
+                    <label title="每分钟两路 Ka 和一路 S 等权平均"><input type="checkbox" data-goal="quality" checked><span>平均仰角</span></label>
+                    <label class="goal-weight" hidden>权重<input id="coverage-weight-quality" type="number" min="0" max="100" step="any" required value="20" aria-label="平均仰角权重"></label>
+                  </div>
+                </div>
+              </section>
               <div class="method-params" id="schedule-method-params" hidden>
                 <div class="method-param-group" id="weighted-params" hidden>
                   <span class="method-params-title">目标权重（按比例归一化）</span>
                   <label class="param-field">高优先级<input type="number" id="weight-priority" min="0" max="100" step="1" value="35" />%</label>
                   <label class="param-field">总任务<input type="number" id="weight-completion" min="0" max="100" step="1" value="25" />%</label>
-                  <label class="param-field">有效数据<input type="number" id="weight-data" min="0" max="100" step="1" value="20" />%</label>
                   <label class="param-field">少用站点<input type="number" id="weight-station" min="0" max="100" step="1" value="20" />%</label>
                   <label class="param-field">换站惩罚<input type="number" id="weight-switch" min="0" max="100" step="1" value="50" />%</label>
                 </div>
-                <div class="method-param-group" id="coverage-weight-params" hidden>
-                  <span class="method-params-title">覆盖模型目标权重</span>
-                  <label class="param-field">需求保障<input type="number" id="coverage-weight-demand" min="0" max="100" step="1" value="30" /></label>
-                  <label class="param-field">建链时长<input type="number" id="coverage-weight-coverage" min="0" max="100" step="1" value="25" /></label>
-                  <label class="param-field">资源均衡<input type="number" id="coverage-weight-fairness" min="0" max="100" step="1" value="10" /></label>
-                  <label class="param-field">链路质量<input type="number" id="coverage-weight-quality" min="0" max="100" step="1" value="10" /></label>
-                  <label class="param-field">天线稳定性<input type="number" id="coverage-weight-stability" min="0" max="100" step="1" value="15" /></label>
-                  <label class="param-field">数传量<input type="number" id="coverage-weight-data" min="0" max="100" step="1" value="10" /></label>
-                </div>
                 <div class="method-param-group" id="epsilon-params" hidden>
                   <span class="method-params-title">ε 约束</span>
-                  <label class="param-field">总建链时长允许损失<input type="number" id="schedule-epsilon" required min="0" max="10" step="0.1" value="0" />%</label>
+                  <label class="param-field"><span id="epsilon-axis">总建链时长允许损失</span><input type="number" id="schedule-epsilon" required min="0" max="10" step="0.1" value="0" />%</label>
                   <span class="method-param-hint" id="epsilon-hint"></span>
                 </div>
                 <div class="method-param-group" id="multi-params" hidden>
@@ -437,6 +441,13 @@
                   <label class="param-field" id="frontier-field" hidden>前沿方案<select id="schedule-frontier"></select></label>
                 </div>
               </div>
+              <div class="method-params method-param-group choice-constraints">
+                <strong class="method-params-title">调度约束</strong>
+                <label class="param-field" title="高优先级软目标：尽量满足；达不到时保留方案并报告缺口"><input type="checkbox" id="coverage-high-elevation" checked> 高仰角时长目标</label>
+                <label class="param-field"><input type="checkbox" id="coverage-cross-station" checked> 允许跨站联合接收</label>
+                <label class="param-field" title="首次接入不计，留空不限">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="100" step="1" value="4" placeholder="不限">次</label>
+                <a class="goal-link" href="#/task-plan">设置各星每日时长与仰角门槛 ↗</a>
+              </div>
               <div class="method-params method-param-group relay-controls">
                 <label class="param-field">建链策略
                   <select id="link-strategy">
@@ -445,6 +456,8 @@
                     <option value="relay">自由接力</option>
                   </select>
                 </label>
+                <label id="fixed-dwell-field" class="param-field" title="同一根天线每个频段的最短连续服务时间和重连间隔">最短驻留<input type="number" id="min-station-dwell" min="0" max="60" step="1" value="5" />分钟</label>
+                <span class="method-param-hint" id="fixed-contact-hint">两路 Ka 和一路 S 在建链段内固定使用原天线。</span>
                 <div id="relay-settings" class="method-param-group" hidden>
                   <label class="param-field">每路每日最多接力<input type="number" id="relay-limit" min="0" max="4" required step="1" value="2" />次</label>
                   <label class="param-field">最短驻留<input type="number" id="relay-dwell" min="1" max="60" required step="1" value="30" />分钟</label>
@@ -454,17 +467,9 @@
                 </div>
               </div>
               <details class="advanced-params" id="schedule-advanced">
-                <summary>高级调度参数</summary>
+                <summary>求解时限</summary>
                 <div class="method-params">
                   <label class="param-field" title="24、48、72 小时区间计划各阶段共享时限。通用逐分钟模型按天数放大，最高 120 秒。轨道与链路预处理、建模和保存另计。">求解时限<input type="number" id="max-solver-seconds" required min="1" max="120" step="1" value="60" />秒</label>
-                  <label class="param-field" title="仅允许保持 2Ka+1S 不中断的交接。首次接入不计">每星每日最多换站<input type="number" id="max-station-switches" min="0" max="20" step="1" value="4" />次（空=不限）</label>
-                  <label id="fixed-dwell-field" class="param-field" title="每颗星的每根天线、每个频段必须连续保持此时长，释放后也需间隔此时长才能接回。0 表示不限">单天线最短驻留<input type="number" id="min-station-dwell" required min="0" max="60" step="1" value="5" />分钟</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-quality-enabled" checked /> 链路质量优化</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-fairness-enabled" checked /> 资源均衡优化</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-high-elevation" checked /> 高仰角优选</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-continuity-enabled" checked /> 减少天线切换</label>
-                  <label class="param-field"><input type="checkbox" id="coverage-cross-station" checked /> 允许跨站联合接收</label>
-                  <span class="method-param-hint" id="fixed-contact-hint">全程须保持两路 Ka 和一路 S。建链或拆链耗时大于 0 的卫星，段内固定使用原天线。单天线驻留和重连间隔分别按频段计算。</span>
                 </div>
               </details>
             </section>
@@ -484,7 +489,6 @@
                       <option value="station">按地面站</option>
                       <option value="quality">按链路质量</option>
                       <option value="elevation">按仰角</option>
-                      <option value="rate">按数传速率</option>
                     </select>
                     <select id="schedule-station" class="compact-picker" aria-label="筛选调度站点"><option value="">全部站点</option></select>
                   </div>
@@ -497,10 +501,8 @@
                   <span class="legend">
                     <i class="wx-stow"></i>收拢 <i class="wx-restore"></i>恢复
                     <i class="wx-wind_missing"></i>阵风缺测
-                    <i class="wx-ka_slow"></i>Ka 降速 <i class="wx-ka_out"></i>Ka 不可用
-                    <i class="wx-rain_missing"></i>降雨缺测
                   </span>
-                  <label>Ka 限制对应卫星 <select id="weather-target" class="compact-picker"></select></label>
+                  <label hidden>历史气象记录 <select id="weather-target" class="compact-picker"></select></label>
                 </div>
                 <div id="schedule-chart" class="tracks" tabindex="0" aria-label="物理天线时间轴"></div>
               </section>
@@ -547,24 +549,44 @@
                   <label class="event-mode-select">方式
                     <select id="event-input-mode">
                       <option value="manual" selected>手动设置</option>
-                      <option value="auto">自动识别强天气</option>
+                      <option value="auto">自动识别强阵风</option>
                     </select>
                   </label>
-                  <button type="button" class="text-btn" id="event-auto-fill-btn">自动识别强天气</button>
+                  <button type="button" class="text-btn" id="event-auto-fill-btn">自动识别强阵风</button>
                   <button type="reset" form="event-form" class="text-btn" id="event-reset-btn">重置</button>
                 </header>
                 <label class="control freeze-field">冻结截止（北京时间）<input type="datetime-local" id="freeze-time" required disabled /></label>
                 <label class="control replan-method-field">重排算法
                   <select id="replan-method">
                     <option value="">继承原计划</option>
-                    <option value="lexicographic">词典序优化</option>
                     <option value="weighted_sum">加权求和</option>
-                    <option value="epsilon">ε 约束</option>
                     <option value="pareto_scan">ε约束前沿</option>
                     <option value="nsga2">NSGA-II</option>
-                    <option value="nsga3">NSGA-III</option>
                   </select>
                 </label>
+              <section class="goal-editor" id="replan-goals" aria-label="优化目标">
+                <div class="goal-head"><strong>优化目标</strong><span id="replan-goal-note" aria-live="polite"></span></div>
+                <div class="goal-options">
+                  <div class="goal-option">
+                    <label title="累计所有卫星每日有效建链时长"><input type="checkbox" data-goal="duration" checked><span>总建链时长</span></label>
+                    <label class="goal-weight" hidden>权重<input id="replan-weight-coverage" type="number" min="0" max="100" step="any" required value="50" aria-label="总建链时长权重"></label>
+                  </div>
+                  <div class="goal-option">
+                    <label title="所有卫星日取最小值，未排入按 0 计"><input type="checkbox" data-goal="shortest" checked><span>最短日建链时长</span></label>
+                    <label class="goal-weight" hidden>权重<input id="replan-weight-shortest" type="number" min="0" max="100" step="any" required value="30" aria-label="最短日建链时长权重"></label>
+                  </div>
+                  <div class="goal-option">
+                    <label title="每分钟两路 Ka 和一路 S 等权平均"><input type="checkbox" data-goal="quality" checked><span>平均仰角</span></label>
+                    <label class="goal-weight" hidden>权重<input id="replan-weight-quality" type="number" min="0" max="100" step="any" required value="20" aria-label="平均仰角权重"></label>
+                  </div>
+                </div>
+              </section>
+              <div id="replan-constraints" class="rp-rules">
+                <label id="replan-epsilon-row" hidden><span id="replan-epsilon-axis">允许损失</span><input id="replan-epsilon" type="number" min="0" max="10" step="0.1" value="0" required>%</label>
+                <strong>重排约束</strong>
+                <label title="高优先级软目标：尽量满足；达不到时保留方案并报告缺口"><input type="checkbox" id="replan-high-elevation" checked> 高仰角时长目标</label>
+                <label><input type="checkbox" id="replan-cross-station" checked> 允许跨站联合接收</label>
+              </div>
                 <section id="replan-policy" aria-label="重排建链策略">
                   <label class="control">建链策略
                     <select id="replan-link-strategy">
@@ -589,7 +611,7 @@
                 </section>
                 <form id="event-form">
                   <label class="control">事件类型<select id="event-kind">
-                    <option value="rain">强降雨</option><option value="gust">强阵风</option>
+                    <option value="gust">强阵风</option>
                     <option value="antenna">天线故障</option><option value="station">站点停用</option>
                     <option value="demand">提高每日需求</option>
                     <option value="task">临时任务</option>
@@ -597,7 +619,7 @@
                   <label class="control">影响站点<select id="event-station"><option value="">请选择站点</option></select></label>
                   <label class="control" hidden>故障天线<select id="event-antenna"></select></label>
                   <label class="control" hidden>目标卫星<select id="event-satellite"></select></label>
-                  <label class="control"><span id="event-parameter-label">降雨强度（mm/h）</span>
+                  <label class="control"><span id="event-parameter-label">阵风速度（m/s）</span>
                     <input type="number" min="0" step="any" id="event-parameter" placeholder="请输入" />
                   </label>
                   <label class="control">开始时间（北京时间）<input type="datetime-local" id="event-start" /></label>
@@ -605,7 +627,7 @@
                   <label class="control">备注<textarea id="event-note" rows="2" placeholder="选填"></textarea></label>
                 </form>
                 <p id="event-auto-mode-note" class="event-auto-hint" hidden>
-                  自动识别会扫描当前计划的天气快照，将识别到的全部强天气事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
+                  自动识别会扫描当前计划的天气快照，将识别到的全部强阵风事件自动填入参数并加入下方事件队列；不会改动手动填写的内容。
                 </p>
                 <p id="event-auto-hint" class="event-auto-hint" aria-live="polite" hidden></p>
                 <p class="wx-note">冻结前的记录、已开始的接力和未调整卫星保持不变。排不满时保留连续时段，在“未达标”中列出缺口。</p>
@@ -667,7 +689,7 @@
           <span id="weather-site-note"></span>
         </div>
         <div class="sheet" id="weather-hours"></div>
-        <p class="wx-note">优先使用 Open-Meteo，缺项由 MET Norway 补充。阵风缺测时整副天线停用，降雨缺测只限制 Ka。常规风速仅供参考。</p>
+        <p class="wx-note">预报优先使用 Open-Meteo，缺项由 MET Norway 补充。阵风缺测时整副天线停用，常规风速和降雨仅供参考。</p>
       </div>
     </dialog>
     <dialog id="link-dialog" class="modal modal-wide wx-dialog" aria-labelledby="link-title">
@@ -953,7 +975,7 @@
                   id="antenna-name"
                   type="text"
                   maxlength="80"
-                  placeholder="例如 Ka 数传天线 2"
+                  placeholder="例如 Ka 天线 2"
                   required
                 />
               </div>
@@ -1010,7 +1032,7 @@
             <div class="section-title-row">
               <div>
                 <h4><span class="band-pill band-ka">Ka</span> 频段参数</h4>
-                <small>业务数据链路；包含雨衰余量、速率档和链路频率。</small>
+                <small>最低仰角决定可见窗口。链路质量仅按仰角计算。</small>
               </div>
             </div>
             <div class="form-grid four">
@@ -1022,14 +1044,7 @@
                 </div>
               </div>
               <div class="field">
-                <label for="ka-max-rate">晴空数传速率</label>
-                <div class="unit-input">
-                  <input id="ka-max-rate" type="number" step="1" min="0" />
-                  <span>Mbps</span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="ka-freq">雨衰计算频率</label>
+                <label for="ka-freq">工作频率</label>
                 <div class="unit-input">
                   <input id="ka-freq" type="number" step="0.1" min="1" max="100" />
                   <span>GHz</span>
@@ -1044,49 +1059,15 @@
                   <option value="LHCP">LHCP</option>
                 </select>
               </div>
-              <div class="field">
-                <label for="ka-clear-margin">晴空链路余量</label>
-                <div class="unit-input">
-                  <input id="ka-clear-margin" type="number" step="0.1" />
-                  <span>dB</span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="ka-min-remaining">最低剩余余量</label>
-                <div class="unit-input">
-                  <input id="ka-min-remaining" type="number" step="0.1" />
-                  <span>dB</span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="ka-rain-limit">雨衰限制（推导）</label>
-                <div class="unit-input unit-input-readonly">
-                  <input id="ka-rain-limit" type="text" readonly tabindex="-1" />
-                  <span>dB</span>
-                </div>
-                <small>由“晴空余量 − 最低剩余余量”计算。</small>
-              </div>
             </div>
 
-            <div class="sub-section">
-              <div class="sub-heading">
-                <div>
-                  <h5>余量 → 速率档</h5>
-                  <small>剩余余量不低于阈值时，对应可用数传速率。</small>
-                </div>
-                <button id="add-ka-rate-row" class="btn btn-ghost btn-xs" type="button">
-                  + 添加档位
-                </button>
-              </div>
-              <div id="ka-rate-profile-list" class="dynamic-list"></div>
-            </div>
           </section>
 
           <section id="antenna-s-section" class="form-section band-block">
             <div class="section-title-row">
               <div>
                 <h4><span class="band-pill band-s">S</span> 频段参数</h4>
-                <small>通常用于测控链路；不计入 Ka 雨衰门限。</small>
+                <small>通常用于测控链路。</small>
               </div>
             </div>
             <div class="form-grid four">
@@ -1095,13 +1076,6 @@
                 <div class="unit-input">
                   <input id="s-min-el" type="number" step="0.1" min="0" max="90" />
                   <span>deg</span>
-                </div>
-              </div>
-              <div class="field">
-                <label for="s-max-rate">业务速率</label>
-                <div class="unit-input">
-                  <input id="s-max-rate" type="number" step="1" min="0" />
-                  <span>Mbps</span>
                 </div>
               </div>
             </div>
@@ -1331,7 +1305,7 @@
               </div>
               <div class="field">
                 <label for="task-name">任务名称 <span class="req">*</span></label>
-                <input id="task-name" type="text" maxlength="120" placeholder="例如 卫星 01 数传任务" required />
+                <input id="task-name" type="text" maxlength="120" placeholder="例如 卫星 01 建链" required />
               </div>
               <div class="field field-check">
                 <label class="switch-row" for="task-enabled">
@@ -1392,14 +1366,6 @@
               </div>
             </div>
             <div class="form-grid two">
-              <div class="field">
-                <label for="task-data">待传数据量</label>
-                <div class="unit-input">
-                  <input id="task-data" type="number" min="0" step="0.1" value="0" />
-                  <span>GB</span>
-                </div>
-                <small>按十进制 GB 记录；后续用于数据收益目标。</small>
-              </div>
               <div class="field">
                 <label>站点限制</label>
                 <div id="task-station-choices" class="station-choice-grid"></div>
@@ -1537,8 +1503,7 @@
               按北京时间自然日统计；只有当日已建立的 2Ka+1S 三条链路最低仰角都不低于门槛时，才计入高仰角时长。设为 0 表示不启用。
             </div>
           </section>
-          <section class="form-section">
-            <h4>三条链路优先级（2 Ka + 1 S，三条仍需同时建立）</h4>
+          <section class="form-section" hidden>
             <div class="form-grid three">
               <div class="field">
                 <label for="satellite-priority-ka1">Ka1</label>
@@ -1552,10 +1517,6 @@
                 <label for="satellite-priority-s">S</label>
                 <input id="satellite-priority-s" type="number" min="1" max="9" step="1" value="1" />
               </div>
-            </div>
-            <div class="inline-note">
-              <span class="inline-note-mark">i</span>
-              数值越高优先级越高。优先级用于设定链路质量权重和调度偏好，不会取消 2Ka+1S 的完整建链要求。
             </div>
           </section>
           <section class="form-section">

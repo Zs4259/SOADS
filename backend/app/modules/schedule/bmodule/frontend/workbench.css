@@ -855,3 +855,27 @@
 @media (max-width: 900px) {
   .daily-plan-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Shared controls for day planning and replanning */
+.workbench .goal-editor { grid-column: 1 / -1; flex: 1 0 100%; min-width: 0; color: #354766; font-size: 12px; }
+.goal-head,.goal-option,.goal-option label,.rp-rules label { display:flex; align-items:center; gap:7px; }
+.goal-head { flex-wrap:wrap; margin-bottom:9px; gap:6px 14px; }
+.goal-head strong,.choice-constraints strong,.rp-rules strong {font-size:13px; color:var(--ink-soft)}
+.goal-head span { color:var(--muted); font-weight:400 }
+.goal-head span.invalid { color:#b63434 }
+.goal-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.goal-option {padding:9px 12px; min-height:43px; border:1px solid #dae3ef; border-radius:8px; justify-content:space-between; flex-wrap:wrap;}
+.goal-option:has(input:checked) {background:#f4f8ff; border-color:#b7d1ff; color:#17469a}
+.goal-option label { cursor:pointer; font-weight:600 }
+.goal-option .goal-weight {color:#586986; font-weight:400; cursor:default;}
+.goal-editor input[type=checkbox], .choice-constraints input[type=checkbox],.rp-rules input[type=checkbox] { width:15px; height:15px; margin:0; padding:0; accent-color:#2461e9; cursor:pointer }
+.goal-weight input[type=number],.rp-rules input[type=number] {width:65px; height:29px; border-radius:5px; border:1px solid #cdd9ea; padding:4px 6px; color:#153e8c; font:600 13px var(--font); background:white}
+.goal-weight input:focus-visible {outline:2px solid #729cfa;outline-offset:2px}
+.choice-constraints,.relay-controls {grid-column:1 / -1}
+.goal-link {color:#245ac0; text-decoration:none}
+.goal-link:hover {text-decoration:underline}
+#replan-goals,.rp-rules {padding:0 18px 14px}
+#replan-goals .goal-options { grid-template-columns: minmax(0,1fr); gap:6px}
+#replan-goals .goal-option {padding:6px 9px;min-height:36px}
+.rp-rules { display:grid; gap:10px; font-size:12px; color:#354766; }
+@media(max-width:780px){ .goal-options { grid-template-columns:minmax(0,1fr); gap:6px } #schedule-method-params,.filters .method-params,.filters .advanced-params {grid-column:1/-1} }

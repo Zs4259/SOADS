@@ -21,13 +21,12 @@ from .schedule_engine import (
 # A finite CP-SAT weighted-sum scan. Each subproblem is exact; the outer scan
 # samples the objective simplex so it remains quick enough for the web UI.
 PARETO_WEIGHT_VECTORS: list[dict[str, float]] = [
-    {"priority": 100, "completion": 0, "data": 0, "station_penalty": 0},
-    {"priority": 0, "completion": 100, "data": 0, "station_penalty": 0},
-    {"priority": 0, "completion": 0, "data": 100, "station_penalty": 0},
-    {"priority": 0, "completion": 0, "data": 0, "station_penalty": 100},
-    {"priority": 35, "completion": 25, "data": 20, "station_penalty": 20},
-    {"priority": 45, "completion": 35, "data": 20, "station_penalty": 0},
-    {"priority": 20, "completion": 20, "data": 40, "station_penalty": 20},
+    {"priority": 100, "completion": 0, "station_penalty": 0},
+    {"priority": 0, "completion": 100, "station_penalty": 0},
+    {"priority": 0, "completion": 0, "station_penalty": 100},
+    {"priority": 35, "completion": 25, "station_penalty": 20},
+    {"priority": 45, "completion": 35, "station_penalty": 0},
+    {"priority": 20, "completion": 20, "station_penalty": 20},
 ]
 
 TAIL_BUFFER_S = 0
@@ -241,12 +240,11 @@ def _decode(
 def _objective_vector(selected: list[tuple[Any, Candidate, int]]) -> tuple[float, ...]:
     p1 = sum(1 for task, _, _ in selected if task.priority == "P1")
     total = len(selected)
-    data = sum(candidate.data_gb for _, candidate, _ in selected)
     extra = sum(
         max(0, len(candidate.station_ids) - 1) for _, candidate, _ in selected
     )
     switches = sum(candidate.switch_count for _, candidate, _ in selected)
-    return (float(p1), float(total), float(data), float(extra), float(switches))
+    return (float(p1), float(total), float(extra), float(switches))
 
 
 def _nsga_front(
@@ -264,17 +262,17 @@ def _nsga_front(
         def __init__(self) -> None:
             super().__init__(
                 n_var=len(pool.decoder_tasks),
-                n_obj=5,
+                n_obj=4,
                 xl=np.zeros(len(pool.decoder_tasks)),
                 xu=np.ones(len(pool.decoder_tasks)),
             )
 
         def _evaluate(self, X, out, *args, **kwargs):
-            objectives = np.empty((len(X), 5))
+            objectives = np.empty((len(X), 4))
             for index, genes in enumerate(X):
                 selected, _ = _decode(genes, pool)
-                p1, total, data, extra, switches = _objective_vector(selected)
-                objectives[index] = [-p1, -total, -data, extra, switches]
+                p1, total, extra, switches = _objective_vector(selected)
+                objectives[index] = [-p1, -total, extra, switches]
             out["F"] = objectives
 
     problem = ScheduleProblem()
@@ -283,7 +281,7 @@ def _nsga_front(
     else:
         reference_directions = get_reference_directions(
             "das-dennis",
-            5,
+            4,
             n_partitions=3,
         )
         algorithm = NSGA3(pop_size=40, ref_dirs=reference_directions)
@@ -331,13 +329,6 @@ def _assemble_plan(
         )
         segment_payloads = []
         if candidate.segments:
-            total_raw_data = sum(
-                segment["rate_mbps"] * segment["duration_s"] / 8000.0
-                for segment in candidate.segments
-            )
-            data_scale = (
-                candidate.data_gb / total_raw_data if total_raw_data > 0 else 0.0
-            )
             offset_s = 0
             for segment in candidate.segments:
                 segment_start = start_dt + timedelta(seconds=offset_s)
@@ -354,14 +345,6 @@ def _assemble_plan(
                         "start_utc": _iso(segment_start),
                         "end_utc": _iso(segment_end),
                         "duration_s": int(segment["duration_s"]),
-                        "data_gb": round(
-                            segment["rate_mbps"]
-                            * int(segment["duration_s"])
-                            / 8000.0
-                            * data_scale,
-                            4,
-                        ),
-                        "rate_mbps": round(segment["rate_mbps"], 4),
                         "station_ids": sorted(
                             {item["station_id"] for item in segment_assignments}
                         ),
@@ -383,10 +366,7 @@ def _assemble_plan(
                 "start_utc": _iso(start_dt),
                 "end_utc": _iso(end_dt),
                 "duration_s": candidate.duration_s,
-                "data_gb": round(candidate.data_gb, 4),
-                "requested_data_gb": task.data_volume_gb,
                 "resume_mode": task.resume_mode,
-                "rate_mbps": round(candidate.rate_mbps, 4),
                 "station_ids": sorted({item["station_id"] for item in assignments}),
                 "station_names": sorted({item["station_name"] for item in assignments}),
                 "station_count": len(candidate.station_ids),
@@ -437,13 +417,11 @@ def _assemble_plan(
         "weather_note": "已应用气象约束。" if weather_enabled else "当前未启用气象约束。",
         "assumptions": {
             "completion": "满足最短服务时长即计为已排",
-            "ka_data_mode": "parallel",
             "cross_station": "allowed_within_allowed_station_ids",
             "station_switch_penalty": "soft: NSGA objective / Pareto scan axis",
             "mid_task_switch": "soft high penalty: at most one switch at 25/50/75%",
             "outages": "station outage_intervals and antenna unavailable_intervals are applied",
             "unavailable_tasks": "tasks without a continuous feasible window are reported as errors and excluded from scheduling",
-            "data_volume": "objective_cap_not_hard_constraint",
             "weather": "applied" if weather_enabled else "disabled",
             "multiobjective": method,
         },
@@ -454,7 +432,6 @@ def _assemble_plan(
             "scheduled_tasks": len(assigned),
             "p1_total": len(p1_tasks),
             "p1_scheduled": sum(1 for item in assigned if item["priority"] == "P1"),
-            "total_data_gb": round(sum(item["data_gb"] for item in assigned), 4),
             "candidate_count": len(pool.all_candidates),
             "multi_station_tasks": sum(
                 1 for item in assigned if item["station_count"] > 1
@@ -482,14 +459,12 @@ def _dominates(left: dict[str, Any], right: dict[str, Any]) -> bool:
     left_values = (
         l_metrics["p1_scheduled"],
         l_metrics["scheduled_tasks"],
-        l_metrics["total_data_gb"],
         -l_metrics["extra_station_uses"],
         -l_metrics["switch_count"],
     )
     right_values = (
         r_metrics["p1_scheduled"],
         r_metrics["scheduled_tasks"],
-        r_metrics["total_data_gb"],
         -r_metrics["extra_station_uses"],
         -r_metrics["switch_count"],
     )
@@ -505,7 +480,6 @@ def _nondominated(plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
         key = (
             round(metrics["p1_scheduled"], 4),
             round(metrics["scheduled_tasks"], 4),
-            round(metrics["total_data_gb"], 4),
             round(metrics["extra_station_uses"], 4),
             round(metrics["switch_count"], 4),
         )
@@ -525,7 +499,6 @@ def _sort_front(plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
             -metrics["p1_scheduled"],
             -metrics["scheduled_tasks"],
             -metrics["switch_count"],
-            -metrics["total_data_gb"],
             metrics["extra_station_uses"],
         )
 
@@ -536,14 +509,9 @@ def _rank(plans, weather_enabled, epsilon):
     front = _nondominated(plans)
     if not weather_enabled or not front:
         return _sort_front(front)
-    def service(p):
-        return (p["metrics"]["p1_scheduled"], p["metrics"]["scheduled_tasks"])
-    best = max(map(service, front))
-    floor = (1-epsilon)*max(p["metrics"]["total_data_gb"] for p in front if service(p) == best)
     def order(p):
         m = p["metrics"]
-        return (-m["p1_scheduled"], -m["scheduled_tasks"], m["total_data_gb"] < floor,
-                m["switch_count"], m["extra_station_uses"], -m["total_data_gb"])
+        return (-m["p1_scheduled"], -m["scheduled_tasks"], m["switch_count"], m["extra_station_uses"])
     return sorted(front, key=order)
 
 

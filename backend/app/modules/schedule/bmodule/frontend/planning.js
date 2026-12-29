@@ -207,7 +207,6 @@
           ${Number(satellite.high_elevation_min_duration_s) > 0
             ? `<span class="badge badge-ka">高仰角 ≥${formatNumber(satellite.high_elevation_min_deg, 1)}° 至少 ${formatDuration(satellite.high_elevation_min_duration_s)}</span>`
             : ''}
-          <span class="badge badge-muted">Ka1 ${Number(satellite.link_priority?.ka1 || 2)} · Ka2 ${Number(satellite.link_priority?.ka2 || 2)} · S ${Number(satellite.link_priority?.s || 1)}</span>
           <button class="text-btn" type="button" data-action="edit-satellite">编辑卫星</button>
         </div>
       </article>

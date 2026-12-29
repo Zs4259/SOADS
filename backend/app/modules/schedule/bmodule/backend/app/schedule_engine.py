@@ -13,8 +13,7 @@ from ortools.sat.python import cp_model
 
 DEFAULT_WEIGHTS = {
     "priority": 35.0,
-    "completion": 25.0,
-    "data": 20.0,
+    "completion": 45.0,
     "station_penalty": 20.0,
     "switch_penalty": 50.0,
 }
@@ -26,7 +25,6 @@ class BandSlot:
     antenna_id: str
     station_id: str
     band: str
-    rate_mbps: float
     intervals: list[tuple[int, int]]
 
 
@@ -36,9 +34,7 @@ class Candidate:
     antenna_ids: list[str]
     station_ids: list[str]
     assignments: list[dict[str, Any]]
-    rate_mbps: float
     duration_s: int
-    data_gb: float
     window_start_s: int
     window_end_s: int
     candidate_index: int = -1
@@ -78,23 +74,6 @@ def _parse_utc(value: str) -> datetime:
 
 def _ceil_seconds(value: float) -> int:
     return int(math.ceil(value - 1e-9))
-
-
-def _rate_mbps(antenna: Any, band: str) -> float:
-    """几何调度使用晴空余量查速率档。"""
-    if band == "Ka":
-        config = antenna.ka
-        if config is None or config.clear_sky_margin_db < config.min_remaining_margin_db:
-            return 0.0
-        margin = config.clear_sky_margin_db
-        for point in sorted(config.rate_profile, key=lambda item: item.margin_db, reverse=True):
-            if margin >= point.margin_db:
-                return float(point.rate_mbps)
-        return 0.0
-    if band == "S":
-        config = antenna.s
-        return float(config.max_data_rate_mbps) if config is not None else 0.0
-    return 0.0
 
 
 def _intersect_intervals(
@@ -213,7 +192,6 @@ def _band_slots(
                         antenna_id=antenna.id,
                         station_id=antenna.station_id,
                         band=band_detail["band"],
-                        rate_mbps=_rate_mbps(antenna, band_detail["band"]),
                         intervals=intervals,
                     )
                 )
@@ -334,11 +312,6 @@ def _generate_candidates_for_task(
             if not common:
                 continue
             saw_common_window = True
-            rate = sum(slot.rate_mbps for slot in selected)
-            data_gb = min(
-                float(task.data_volume_gb),
-                rate * duration / 8000.0,
-            ) if task.data_volume_gb > 0 else 0.0
             assignments = _candidate_assignments(selected, antenna_map)
             station_ids = sorted(
                 {assignment["station_id"] for assignment in assignments}
@@ -353,9 +326,7 @@ def _generate_candidates_for_task(
                         antenna_ids=[assignment["antenna_id"] for assignment in assignments],
                         station_ids=station_ids,
                         assignments=assignments,
-                        rate_mbps=rate,
                         duration_s=duration,
-                        data_gb=data_gb,
                         window_start_s=window_start,
                         window_end_s=window_end,
                     )
@@ -458,22 +429,6 @@ def _generate_switch_candidates_for_task(
                 if signature in seen:
                     continue
                 seen.add(signature)
-                rate = (
-                    first.rate_mbps * first_duration
-                    + second.rate_mbps * second_duration
-                ) / total_duration
-                data_gb = (
-                    min(
-                        float(task.data_volume_gb),
-                        (
-                            first.rate_mbps * first_duration
-                            + second.rate_mbps * second_duration
-                        )
-                        / 8000.0,
-                    )
-                    if task.data_volume_gb > 0
-                    else 0.0
-                )
                 assignments: list[dict[str, Any]] = []
                 seen_bands: set[tuple[str, tuple[str, ...]]] = set()
                 for segment in (first, second):
@@ -500,19 +455,15 @@ def _generate_switch_candidates_for_task(
                         "station_ids": sorted(
                             set(first.station_ids) | set(second.station_ids)
                         ),
-                        "rate": rate,
-                        "data_gb": data_gb,
                         "segments": [
                             {
                                 "duration_s": first_duration,
-                                "rate_mbps": first.rate_mbps,
                                 "assignments": first.assignments,
                                 "antenna_ids": first.antenna_ids,
                                 "station_ids": first.station_ids,
                             },
                             {
                                 "duration_s": second_duration,
-                                "rate_mbps": second.rate_mbps,
                                 "assignments": second.assignments,
                                 "antenna_ids": second.antenna_ids,
                                 "station_ids": second.station_ids,
@@ -525,7 +476,6 @@ def _generate_switch_candidates_for_task(
         key=lambda item: (
             item["start_low"],
             len(item["assignments"]),
-            -item["rate"],
         )
     )
     return [
@@ -534,9 +484,7 @@ def _generate_switch_candidates_for_task(
             antenna_ids=item["antenna_ids"],
             station_ids=item["station_ids"],
             assignments=item["assignments"],
-            rate_mbps=item["rate"],
             duration_s=total_duration,
-            data_gb=item["data_gb"],
             window_start_s=item["start_low"],
             window_end_s=item["start_high"] + total_duration,
             segments=item["segments"],
@@ -835,10 +783,6 @@ def build_geometry_plan(
             if candidate.task.priority == "P1"
         ]
         all_variables = [selected for _, selected, _, _ in candidate_vars]
-        data_variables = [
-            (int(round(candidate.data_gb * 1000.0)), selected)
-            for candidate, selected, _, _ in candidate_vars
-        ]
         station_penalty_variables = [
             (max(0, len(candidate.station_ids) - 1), selected)
             for candidate, selected, _, _ in candidate_vars
@@ -849,9 +793,6 @@ def build_geometry_plan(
             for candidate, selected, _, _ in candidate_vars
             if candidate.switch_count
         ]
-        data_expression = sum(
-            units * selected for units, selected in data_variables
-        )
         station_expression = sum(
             penalty * selected for penalty, selected in station_penalty_variables
         )
@@ -891,9 +832,6 @@ def build_geometry_plan(
             optimization_weights = effective_weights
             max_p1 = len([task for task in enabled_tasks if task.priority == "P1"])
             max_total = len(enabled_tasks)
-            max_data_units = sum(
-                int(round(task.data_volume_gb * 1000.0)) for task in enabled_tasks
-            )
             max_station_penalty = 0
             max_switch_count = 0
             for task in enabled_tasks:
@@ -905,8 +843,6 @@ def build_geometry_plan(
                     max_station_penalty += max(
                         len(candidate.station_ids) - 1 for candidate in task_candidates
                     )
-            # Large enough that normalized data-volume terms survive integer
-            # rounding (data is stored in 0.001 GB units).
             objective_scale = 1_000_000_000
             objective_terms: list[Any] = []
             if max_p1 > 0:
@@ -925,15 +861,6 @@ def build_geometry_plan(
                 if coefficient:
                     objective_terms.extend(
                         coefficient * selected for selected in all_variables
-                    )
-            if max_data_units > 0:
-                coefficient = int(
-                    round(objective_scale * effective_weights["data"] / max_data_units)
-                )
-                if coefficient:
-                    objective_terms.extend(
-                        coefficient * units * selected
-                        for units, selected in data_variables
                     )
             if max_station_penalty > 0:
                 coefficient = int(
@@ -976,13 +903,6 @@ def build_geometry_plan(
                 solver, total_value, final_status = solve_phase(sum(all_variables))
                 model.Add(sum(all_variables) == total_value)
                 solve_time_s += solver.WallTime()
-            if data_variables:
-                solver, data_value, final_status = solve_phase(data_expression)
-                solve_time_s += solver.WallTime()
-                if epsilon > 0:
-                    model.Add(data_expression >= math.ceil(data_value * (1 - epsilon) - 1e-8))
-                else:
-                    model.Add(data_expression == data_value)
             if changed_terms:
                 changed_expression = sum(changed_terms)
                 solver, changed_value, final_status = solve_phase(
@@ -1039,16 +959,6 @@ def build_geometry_plan(
                 )
                 model.Add(sum(switch_variables) == switch_value)
                 solve_time_s += solver.WallTime()
-            if data_variables:
-                solver, data_value, final_status = solve_phase(data_expression)
-                solve_time_s += solver.WallTime()
-                if weather_enabled and epsilon > 0:
-                    model.Add(data_expression >= math.ceil(data_value * (1 - epsilon) - 1e-8))
-                elif optimizer == "epsilon" and epsilon > 0:
-                    allowed_floor = int(math.floor(data_value * (1.0 - epsilon)))
-                    model.Add(data_expression >= allowed_floor)
-                else:
-                    model.Add(data_expression == data_value)
             if weather_enabled and switch_variables:
                 solver, switch_value, final_status = solve_phase(sum(switch_variables), maximize=False)
                 model.Add(sum(switch_variables) == switch_value)
@@ -1061,9 +971,6 @@ def build_geometry_plan(
                 solve_time_s += solver.WallTime()
                 if weather_enabled:
                     model.Add(station_expression == station_value)
-            if weather_enabled and epsilon > 0 and (switch_variables or station_penalty_variables):
-                solver, _, final_status = solve_phase(data_expression)
-                solve_time_s += solver.WallTime()
         solver_status = solver.StatusName(final_status)
         selected_values = {
             candidate.candidate_index: (
@@ -1087,15 +994,6 @@ def build_geometry_plan(
                 station_by_id,
             )
             segment_payloads = []
-            total_raw_data = sum(
-                segment["rate_mbps"] * segment["duration_s"] / 8000.0
-                for segment in candidate.segments
-            ) if candidate.segments else 0.0
-            data_scale = (
-                candidate.data_gb / total_raw_data
-                if total_raw_data > 0
-                else 0.0
-            )
             if candidate.segments:
                 offset_s = 0
                 for segment in candidate.segments:
@@ -1113,14 +1011,6 @@ def build_geometry_plan(
                             "start_utc": _iso(segment_start),
                             "end_utc": _iso(segment_end),
                             "duration_s": int(segment["duration_s"]),
-                            "data_gb": round(
-                                segment["rate_mbps"]
-                                * int(segment["duration_s"])
-                                / 8000.0
-                                * data_scale,
-                                4,
-                            ),
-                            "rate_mbps": round(segment["rate_mbps"], 4),
                             "station_ids": sorted(
                                 {
                                     item["station_id"]
@@ -1148,10 +1038,7 @@ def build_geometry_plan(
                     "start_utc": _iso(start_dt),
                     "end_utc": _iso(end_dt),
                     "duration_s": candidate.duration_s,
-                    "data_gb": round(candidate.data_gb, 4),
-                    "requested_data_gb": candidate.task.data_volume_gb,
                     "resume_mode": candidate.task.resume_mode,
-                    "rate_mbps": round(candidate.rate_mbps, 4),
                     "station_ids": sorted({item["station_id"] for item in assignments}),
                     "station_names": sorted({item["station_name"] for item in assignments}),
                     "station_count": len(candidate.station_ids),
@@ -1203,13 +1090,11 @@ def build_geometry_plan(
         "weather_note": "已应用气象约束。" if weather_enabled else "当前未启用气象约束。",
         "assumptions": {
             "completion": "满足最短服务时长即计为已排",
-            "ka_data_mode": "parallel",
             "cross_station": "allowed_within_allowed_station_ids",
-            "station_switch_penalty": "soft: minimize extra station count after P1/P2/data",
+            "station_switch_penalty": "soft: minimize extra station count after P1/P2",
             "mid_task_switch": "soft high penalty: at most one switch at 25/50/75%",
             "outages": "station outage_intervals and antenna unavailable_intervals are applied",
             "unavailable_tasks": "tasks without a continuous feasible window are reported as errors and excluded from scheduling",
-            "data_volume": "objective_cap_not_hard_constraint",
             "weather": "applied" if weather_enabled else "disabled",
         },
         "metrics": {
@@ -1219,7 +1104,6 @@ def build_geometry_plan(
             "scheduled_tasks": len(assigned),
             "p1_total": len(p1_tasks),
             "p1_scheduled": sum(1 for item in assigned if item["priority"] == "P1"),
-            "total_data_gb": round(sum(item["data_gb"] for item in assigned), 4),
             "candidate_count": len(all_candidates),
             "multi_station_tasks": sum(1 for item in assigned if item["station_count"] > 1),
             "extra_station_uses": sum(

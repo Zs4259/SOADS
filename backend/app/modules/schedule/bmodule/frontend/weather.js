@@ -27,7 +27,7 @@ const interval = (item) => {
 function renderForecast() {
   const site = snapshot?.stations.find((s) => s.id === $('weather-site').value);
   if (!site) return;
-  $('weather-site-note').textContent = `北京时间 · 阵风和降雨齐全 ${site.complete_hours}/${site.records.length} 小时`;
+  $('weather-site-note').textContent = `北京时间 · 阵风齐全 ${site.complete_hours}/${site.records.length} 小时`;
   const source = (r, k) => ({ 'open-meteo': 'Open-Meteo', 'met-norway': 'MET Norway' }[r.sources[k]] || '—');
   $('weather-hours').innerHTML = table(
     ['预报时段', '风速 m/s', '阵风 m/s', '降雨 mm/h', '阵风来源', '降雨来源'],
@@ -68,7 +68,7 @@ export async function loadForecast(force, onVersion) {
     const totalHours = data.stations.reduce((sum, s) => sum + s.records.length, 0);
     const stamp = data.generated_at_utc ? '缓存更新于 ' + local(data.generated_at_utc) : '暂无缓存';
     $('weather-panel').classList.toggle('incomplete', Boolean(data.warning) || complete !== total);
-    $('weather-coverage').textContent = `${stamp} · ${complete}/${total} 站完整覆盖 · ${usable}/${totalHours} 个站点小时有阵风和降雨数据`;
+    $('weather-coverage').textContent = `${stamp} · ${complete}/${total} 站完整覆盖 · ${usable}/${totalHours} 个站点小时有阵风数据`;
     const msg = complete < total ? '缺测时段限制使用，生成计划时尝试补齐。' : '';
     $('weather-status').textContent = [period(span), msg, data.warning].filter(Boolean).join(' · ');
     const last = $('weather-site').value;
@@ -109,7 +109,7 @@ function restrictions(plan, key) {
 
 function label(block) {
   const sat = block.satellite_id ? $('weather-target').selectedOptions[0]?.textContent + ' · ' : '';
-  return sat + block.label + (block.rate_mbps > 0 ? ` · ${block.rate_mbps} Mbps` : '');
+  return sat + block.label;
 }
 
 export function weatherBars(plan, span, key) {
@@ -131,29 +131,28 @@ export function showTask(plan, id) {
   const item = plan?.assigned.find((t) => t.task_id === id);
   if (!item) return;
   $('link-title').textContent = [item.task_code, item.task_name, item.satellite_code].join(' · ');
-  const title = `<div class="wx-summary"><b>预计 ${item.data_gb} / ${item.requested_data_gb} GB</b>
-    <span>平均链路速率 ${item.rate_mbps} Mbps</span><span>换站 ${item.switch_count} 次</span>
+  const title = `<div class="wx-summary"><b>换站 ${item.switch_count} 次</b>
     <span>${interval(item)} 北京时间</span></div>`;
   const legs = item.segments?.length ? item.segments : [item];
   const parts = legs.map((leg, i) => {
-    const heading = `<h4>${i+1}　${esc(leg.station_names.join(' + '))} · ${interval(leg)} · ${leg.data_gb} GB</h4>`;
+    const heading = `<h4>${i+1}　${esc(leg.station_names.join(' + '))} · ${interval(leg)}</h4>`;
     if (!plan.weather_applied) {
       return heading + esc(leg.assignments.map((a) => a.antenna_code + ' ' + a.bands.join('+')).join(' / '));
     }
     const rows = leg.assignments.flatMap((a) => a.conditions.map((r) => [
       esc(a.station_name + ' · ' + a.antenna_code), esc(r.band), interval(r),
       number(r.gust), r.band === 'Ka' ? number(r.rain) : '—',
-      r.elevation_deg ?? '—', r.loss_db ?? '—', r.margin_db ?? '—', r.rate_mbps,
+      r.elevation_deg ?? '—',
     ]));
     return heading + tableView(rows);
   }).join('');
   const note = plan.weather_applied
-    ? `<p class="wx-note">按小时和速率档位分段。每段给出最低仰角、最大雨衰和最小剩余余量。S 测控链路可为 0 Mbps。雨层顶高 ${plan.weather.rain_height_km} km。</p>` : '';
+    ? '<p class="wx-note">气象限制取决于阵风及恢复时间。降雨仅供参考。</p>' : '';
   $('link-detail').innerHTML = title + note + parts;
   $('link-dialog').showModal();
 }
 
 function tableView(rows) {
-  const head = ['站点 / 天线', '频段', '时段', '阵风 m/s', '雨强 mm/h', '仰角 °', '雨衰 dB', '余量 dB', 'Mbps'];
+  const head = ['站点 / 天线', '频段', '时段', '阵风 m/s', '雨强 mm/h', '仰角 °'];
   return `<div class="sheet">${table(head, rows, '无链路记录')}</div>`;
 }

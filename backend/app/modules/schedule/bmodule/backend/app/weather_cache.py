@@ -225,7 +225,7 @@ class WeatherCache:
                 return {s.id: timeline(raw, s, first, last, now) for s in sites}
 
             hours = build()
-            missing = any(r["gust"] is None or r["rain"] is None
+            missing = any(r["gust"] is None
                           for values in hours.values() for r in values)
             key = (first, last, tuple((s.id, s.lat_deg, s.lon_deg) for s in sites))
             recent = self.last_attempt and self.last_attempt[0] == key and time.monotonic() - self.last_attempt[1] < 300
@@ -246,7 +246,7 @@ class WeatherCache:
             for site in sites:
                 selected = [r for r in hours[site.id]
                             if parse_utc(r["start_utc"]) < end and parse_utc(r["end_utc"]) > start]
-                count = sum(r["gust"] is not None and r["rain"] is not None for r in selected)
+                count = sum(r["gust"] is not None for r in selected)
                 rows.append(dict(id=site.id, name=site.name, code=site.code,
                                  records=selected, complete_hours=count))
             summary = dict(version=version, generated_at_utc=raw.get("generated_at_utc"),

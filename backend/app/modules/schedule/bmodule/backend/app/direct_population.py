@@ -19,7 +19,7 @@ from pymoo.optimize import minimize
 from pymoo.util.ref_dirs import get_reference_directions
 from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
 
-from .link_coverage_engine import _switch_seconds, link_priority_values, MIN_DAILY_CONTACT_S
+from .link_coverage_engine import _switch_seconds, MIN_DAILY_CONTACT_S
 from .path_candidates import path_genes
 from .relay_intervals import relay_event
 
@@ -32,7 +32,6 @@ class Gene:
     lanes: tuple
     mask: int
     qsum: float
-    gb: float
     high: int = 0
     parts: tuple = ()
     events: tuple = ()
@@ -50,10 +49,7 @@ class Gene:
 
 
 def bands_quality(sat, qa, qb, qs):
-    a, b, s = link_priority_values(sat)
-    if a+b+s == 0:
-        return np.zeros_like(qa)
-    return (np.maximum(qa, qb)*max(a, b) + np.minimum(qa, qb)*min(a, b) + s*qs)/(a+b+s)
+    return (qa + qb + qs) / 3
 
 
 def endpoints(first, last, minimum):
@@ -83,16 +79,14 @@ class Catalogue:
         if len(self.bits) > 63:
             raise RuntimeError("实验版本最多支持 63 面天线")
         self.rows, self.limits, self.arrays, self.neighbors = [], [], [], []
-        self.opp = [p.mode_opportunity.get(k,0) for k in self.keys]
         self.by_dish, self.fixed_bits = [], []
         lanes = defaultdict(dict)
         for (sid, aid, band, t), opt in p.options.items():
             key = (sid, p.minute_day[t])
             lane = (aid, band)
             if lane not in lanes[key]:
-                lanes[key][lane] = np.zeros((4, 1440))
-            lanes[key][lane][:, t % 1440] = (1, opt.elevation_deg, round(opt.quality, 4),
-                                             opt.data_gb_per_minute)
+                lanes[key][lane] = np.zeros((3, 1440))
+            lanes[key][lane][:, t % 1440] = (1, opt.elevation_deg, round(opt.elevation_deg * 100)/9000)
         for i, key in enumerate(self.keys):
             sat = p.satellite_by_id[key[0]]
             target = max(MIN_DAILY_CONTACT_S, owner.daily_requirements.get(key, sat.daily_min_link_s))
@@ -121,10 +115,7 @@ class Catalogue:
                             continue
                         w = slice(l, r)
                         h = np.r_[0, np.cumsum(np.minimum(np.minimum(x[1,w], y[1,w]), z[1,w]) >= angle)]
-                        if not partial and h[-1] < high:
-                            continue
                         q = np.r_[0., np.cumsum(bands_quality(sat, x[2,w], y[2,w], z[2,w]))]
-                        gb = np.r_[0., np.cumsum(x[3,w]+y[3,w]+z[3,w])]
                         cuts = list(endpoints(l,r,minimum))
                         if compact:
                             cuts = [(l,r)]
@@ -138,14 +129,12 @@ class Catalogue:
                                 if half >= minimum:
                                     cuts.extend([(l,l+half),(r-half,r)])
                         for start, end in dict.fromkeys(cuts):
-                            if not partial and h[end-l]-h[start-l] < high:
-                                continue
                             genes.append(Gene(i, offset+start, offset+end, (a,b,c), mask,
-                                              float(q[end-l]-q[start-l]), float(gb[end-l]-gb[start-l]),
+                                              float(q[end-l]-q[start-l]),
                                               int(h[end-l]-h[start-l])))
             genes.extend(path_genes(owner,lanes[key],i,key,offset,minimum,angle,self.bits,Gene,bands_quality,partial))
             if partial:
-                genes.append(Gene(i, offset, offset, (), 0, 0., 0.))
+                genes.append(Gene(i, offset, offset, (), 0, 0.))
             if not genes:
                 raise NoPopulation()
             genes.sort(key=lambda g: (max(0,target-g.length*60),max(0,high-g.high),
@@ -254,32 +243,25 @@ class Catalogue:
         return bits
 
     def metrics(self, plan):
-        mins = [0]*self.n
-        quality = [0.]*self.n
-        fair = 1.
-        data = 0.
-        for i, index in enumerate(plan):
-            g = self.rows[i][index]
-            mins[i%self.n] += g.length
-            quality[i%self.n] += g.qsum
-            data += g.gb
-            if self.opp[i]:
-                fair = min(fair,g.length/self.opp[i])
-        return (sum(mins), round(sum(round(a/b,4) if b else 0 for a,b in zip(quality,mins))/self.n,7),
-                round(fair,7), round(data,3))
+        chosen = [self.rows[i][j] for i,j in enumerate(plan)]
+        total = sum(g.length for g in chosen)
+        shortest = min((g.length for g in chosen), default=0)
+        return total, shortest, round(sum(g.qsum for g in chosen) / max(1, total), 8)
 
     def service(self, plan):
-        gap, weakest, missed, high, cost = 0, 10000, 0, 0, 0
+        gap, weakest, missed, high, cost = 0, 1440, 0, 0, 0
         for i,index in enumerate(plan):
             g, key = self.rows[i][index], self.keys[i]
             target = self.owner.demand[key]
             gap += max(0,target-60*g.length)
-            if len(self.rows[i]) > 1 and self.opp[i]:
-                weakest = min(weakest, g.length*600000//target)
+            weakest = min(weakest, g.length)
             missed += g.length*60 < target
             high += max(0,self.limits[i][1]-g.high)
             cost += len(g.events)
-        return (gap,10000-weakest,missed,high), cost
+        shortfall = 1440 - weakest if gap and "shortest" in self.owner.objectives else 0
+        # Daily coverage remains the first service priority; high-elevation
+        # service is next, before the selectable duration/quality objectives.
+        return (gap, high, shortfall, missed), cost
 
 
 class NoPopulation(Exception):
@@ -430,11 +412,12 @@ def evolve(cat, population, method, generations, seed, deadline, active):
                     raise RuntimeError("个体存在天线冲突，已停止本次求解。")
                 scores[key] = cat.metrics(key)
                 service[key] = cat.service(key)
-            (gap,weak,miss,high), switches = service[key]
+            (gap,high,weak,miss), switches = service[key]
             # One unit of an earlier deficit outranks any later objective.
-            penalty = (((gap*10001+weak)*(count+1)+miss)*(1440*count+1)+high)
+            penalty = (((gap*10001+high)*(count+1)+weak)*(1440*count+1)+miss)
             v = list(scores[key])
-            v[0] = (v[0]-cat.penalty*switches-switches/(12*count+1))/(1440*count+1)
+            v[0] /= 1440*count+1
+            v[1] /= 1441
             out["F"] = [2*penalty-v[i] for i in active]
 
     def capture(alg):
@@ -456,13 +439,13 @@ def evolve(cat, population, method, generations, seed, deadline, active):
         points = [(cat.metrics(k),k) for k in map(tuple,population.tolist())]
         priority = min(cat.service(k)[0] for _,k in points)
         points = sorted([(m,k) for m,k in points if cat.service(k)[0]==priority],
-                        key=lambda x:x[0][0]-cat.penalty*cat.service(x[1])[1], reverse=True)
+                        key=lambda x:tuple(x[0][j] for j in active), reverse=True)
         return [dict(generation=1,evaluated=size,unique=size,members=[k for _,k in points],
                      points=[m[:3] for m,_ in points],best=points[0][0][0],front=len(points),
                      surviving=len(points),timings=len(points),bundles=len(points),**cross_stats)], points[:1],0.
     kwargs = dict(pop_size=size, sampling=population.copy(), crossover=Contacts(),
                   mutation=Variation(), eliminate_duplicates=True)
-    if method == "nsga2":
+    if method == "nsga2" or len(active) == 1:
         algo = NSGA2(**kwargs)
     elif method == "nsga3":
         directions = reference_directions(len(active),size)
@@ -479,7 +462,7 @@ def evolve(cat, population, method, generations, seed, deadline, active):
     candidates = [(k,v) for k,v in scores.items() if service[k][0]==priority]
     def order(item):
         k, v = item
-        return (v[0]-cat.penalty*service[k][1],-service[k][1],*(v[idx] for idx in active[1:]))
+        return (*(v[i] for i in active), -service[k][1])
     # In automatic mode a candidate must earn its extra reservations relative
     # to a fixed witness of the same service rank, if one was found.
     base = max((v[0] for k,v in candidates if not service[k][1]),default=None)
@@ -518,7 +501,7 @@ def _decode(owner, cat, metrics, chromosome, phase):
     if (plan["boundary_validation"]["violations"]
             or plan["metrics"]["total_coverage_s"] != metrics[0]*60
             or any(d["coverage_s"] != d["longest_chain_s"] or
-                   (not cat.partial and (d["gap_s"] or d["high_elevation_gap_s"])) for d in plan["days"])):
+                   (not cat.partial and d["gap_s"]) for d in plan["days"])):
         raise RuntimeError("候选计划未通过独立建链复核")
     plan["relay_events"] = sorted(handoffs,key=lambda x:x["switch_utc"])
     return plan
@@ -570,13 +553,7 @@ def solve_independent(owner):
         built = perf_counter()
         pop = initial_population(cat, owner.nsga_population, owner.random_seed, deadline)
     init = perf_counter()
-    active = [0]
-    if owner.quality_enabled:
-        active.append(1)
-    if owner.fairness_enabled:
-        active.append(2)
-    if len(active) < 2:
-        raise RuntimeError("独立 NSGA 需要至少两个目标，请开启链路质量或资源均衡。")
+    active = owner.active
     hist, front, evolve_s = evolve(cat, pop, owner.method, owner.nsga_generations,
                                    owner.random_seed, deadline, active)
     last = hist[-1]
@@ -597,10 +574,10 @@ def solve_independent(owner):
                     break
         lookup.append([g.start,g.end,*[" → ".join(cat.p.antenna_by_id[x].code for x in path)
                                        for _,path in routes]])
-    # Keep the best observed duration, plus diverse quality and fairness choices.
+    # Retain the three objective extremes.
     chosen = [front[0]]
     for col in active[1:]:
-        point = max(front, key=lambda pair: (pair[0][col], pair[0][0]))
+        point = max(front, key=lambda pair: (pair[0][col], pair[0][active[0]]))
         if point not in chosen:
             chosen.append(point)
     if len(chosen) < 3 and len(front) > len(chosen):
@@ -611,10 +588,10 @@ def solve_independent(owner):
         population=len(pop), generations=owner.nsga_generations,
         completed_generations=len(hist), completed=len(hist) == owner.nsga_generations,
         evaluations=last["evaluated"], feasible_evaluations=last["evaluated"],
-        distinct_plans=last["unique"], reference_directions=len(pop) if owner.method=="nsga3" else 0,
+        distinct_plans=last["unique"], reference_directions=len(pop) if owner.method=="nsga3" and len(active)>1 else 0,
         genotype="relay_paths" if owner.relay else "fixed_contacts", decoder="direct", cp_sat_calls=0,
         path_genes=sum(bool(g.parts) for row in cat.rows for g in row),
-        objectives=[("duration","quality","fairness")[i] for i in active],
+        objectives=list(owner.objectives),
         frontier_size=len(front), trace=hist, genes=lookup,
         slots=[[cat.p.satellite_by_id[sid].code, day] for sid,day in cat.keys],
         catalogue_size=sum(map(len,cat.rows)), catalogue_s=round(built-start,3),
@@ -626,7 +603,7 @@ def solve_independent(owner):
         phase = dict(objective="direct_population", status="FEASIBLE", time_s=round(evolve_s,3),
                      evaluations=last["evaluated"], frontier=len(front))
         plan = _decode(owner,cat,metrics,chromosome,phase)
-        plan["solver"].update(formulation="direct_nsga", fairness_value=metrics[2], best_effort=cat.partial,
+        plan["solver"].update(formulation="direct_nsga", best_effort=cat.partial,
                               optimizer_mode="direct", variables=len(cat.keys))
         plan["optimizer_parameters"]["optimizer_mode"] = "direct"
         plans.append(plan)
@@ -634,4 +611,3 @@ def solve_independent(owner):
     cat.turn_ok.cache_clear()
     plans[0]["_frontier_plans"] = plans
     return plans[0]
-

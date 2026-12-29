@@ -93,7 +93,6 @@ def path_genes(owner, lanes, i, key, offset, minimum, angle, bits, gene, quality
         x,y,z = arrays
         high = np.r_[0, np.cumsum(np.minimum(np.minimum(x[1],y[1]),z[1]) >= angle)]
         q = np.r_[0.,np.cumsum(quality(sat,x[2],y[2],z[2]))]
-        gb = np.r_[0.,np.cumsum(x[3]+y[3]+z[3])]
         # Include both extremes and alternatives that free a contested edge.
         trims = {0, 5, 15, 30, (right-left-minimum)//2, right-left-minimum}
         for trim in sorted(trims):
@@ -104,8 +103,6 @@ def path_genes(owner, lanes, i, key, offset, minimum, angle, bits, gene, quality
                                        last-dwell<path[-1][2]) for path in routes):
                     continue
                 h = int(high[last-left]-high[first-left])
-                if not partial and h*60 < owner.high_demand[key]:
-                    continue
                 blocks, events, parts = {}, [], []
                 for path in routes:
                     for j,(aid,band,a,b) in enumerate(path):
@@ -117,6 +114,5 @@ def path_genes(owner, lanes, i, key, offset, minimum, angle, bits, gene, quality
                         if j:
                             events.append((path[j-1][0],aid,band,lo))
                 yield gene(i,offset+first,offset+last,tuple((x[0],x[1]) for x in parts),
-                           mask,float(q[last-left]-q[first-left]),float(gb[last-left]-gb[first-left]),
+                           mask,float(q[last-left]-q[first-left]),
                            h,tuple(parts),tuple(events),tuple((k,*v) for k,v in blocks.items()))
-

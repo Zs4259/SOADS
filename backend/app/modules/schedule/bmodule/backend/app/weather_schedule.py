@@ -14,12 +14,11 @@ from .schedule_engine import (
     Candidate, CandidateGeneration, _band_slots, _candidate_assignments,
     _iso, _parse_utc, _task_overlap_reason,
 )
-from .weather_physics import ka_link, wind_blocks
+from .weather_physics import wind_blocks
 
 LABELS = {
     "wind_missing": "阵风缺测", "hold": "阵风未降至恢复阈值",
     "stow": "大风收拢", "restore": "安全确认与恢复",
-    "rain_missing": "降雨缺测", "ka_out": "Ka 余量或速率不足", "ka_slow": "Ka 降速",
 }
 MAX_CANDIDATES = 144
 BEAM = 8
@@ -47,17 +46,16 @@ class Route:
     legs: tuple
     stations: frozenset
     switches: int
-    megabits: float
     released: dict
 
 
-EMPTY = Route((), frozenset(), 0, 0, {})
+EMPTY = Route((), frozenset(), 0, {})
 
 
-def _menu(slots, rates, task):
+def _menu(slots, available, task):
     """Keep alternatives across stations, including mixed-site Ka and S."""
     def options(band, count):
-        keys = sorted((i for i in rates if slots[i].band == band), key=lambda i: -rates[i])
+        keys = sorted(i for i in available if slots[i].band == band)
         return list(islice(combinations(keys, count), 128))
 
     choices = []
@@ -65,21 +63,21 @@ def _menu(slots, rates, task):
         keys = tuple(sorted(ka+s))
         choices.append(Choice(keys, frozenset(slots[i].antenna_id for i in keys),
                               frozenset(slots[i].station_id for i in keys)))
-    choices.sort(key=lambda x: (-sum(rates[i] for i in x.slots), len(x.stations), len(x.devices)))
+    choices.sort(key=lambda x: (len(x.stations), len(x.devices)))
     unique = {}
     for c in choices:
         unique.setdefault(c.stations, c)
     return list(dict.fromkeys([*list(unique.values())[:10], *choices[:4]]))
 
 
-def _advance(routes, a, b, rates, menu, ready, buffers):
+def _advance(routes, a, b, available, menu, ready, buffers):
     # Retain both high-throughput and low-handover paths. Re-using the same
     # physical antenna across an adjacent band change does not require setup.
     paths = {}
     for path in routes:
         previous = path.legs[-1][0] if path.legs else None
         options = menu
-        if previous and previous not in menu and all(i in rates for i in previous.slots):
+        if previous and previous not in menu and all(i in available for i in previous.slots):
             options = [previous, *menu]
         for choice in options:
             incoming = choice.devices - previous.devices if previous else choice.devices
@@ -87,34 +85,20 @@ def _advance(routes, a, b, rates, menu, ready, buffers):
                    for k in incoming):
                 continue
             count = path.switches + int(bool(previous and previous.stations != choice.stations))
-            volume = sum(rates[i] for i in choice.slots) * (b-a)
             released = path.released
             if previous == choice:
-                _, start, _, data = path.legs[-1]
-                legs = path.legs[:-1] + ((choice, start, b, data + volume),)
+                _, start, _ = path.legs[-1]
+                legs = path.legs[:-1] + ((choice, start, b),)
             else:
                 if previous:
                     released = {**released, **{k: a for k in previous.devices-choice.devices}}
-                legs = path.legs + ((choice, a, b, volume),)
-            new = Route(legs, path.stations | choice.stations, count,
-                        path.megabits + volume, released)
+                legs = path.legs + ((choice, a, b),)
+            new = Route(legs, path.stations | choice.stations, count, released)
             key = (choice, count)
             other = paths.get(key)
-            if not other or (-new.megabits, len(new.stations), len(legs)) < (
-                    -other.megabits, len(other.stations), len(other.legs)):
+            if not other or (len(new.stations), len(legs)) < (len(other.stations), len(other.legs)):
                 paths[key] = new
-    fast = sorted(paths.values(), key=lambda x: (-x.megabits, x.switches, len(x.stations), len(x.legs)))
-    stable = sorted(fast, key=lambda x: (x.switches, len(x.stations), len(x.legs)))
-    result = []
-    seen = set()
-    for pair in zip(fast, stable):
-        for route in pair:
-            if id(route) not in seen:
-                result.append(route)
-                seen.add(id(route))
-                if len(result) == BEAM:
-                    return result
-    return result
+    return sorted(paths.values(), key=lambda x: (x.switches, len(x.stations), len(x.legs)))[:BEAM]
 
 
 class WeatherPlanner:
@@ -135,12 +119,6 @@ class WeatherPlanner:
         self.stop = {}
         self.weather_pending = set()
         self.tracks = {t["satellite_id"]: t["points"] for t in scene["tracks"]}
-        try:
-            self.height = float(os.getenv("SATMODB_RAIN_HEIGHT_KM", "5"))
-        except ValueError as exc:
-            raise RuntimeError("SATMODB_RAIN_HEIGHT_KM 必须填写数字") from exc
-        if not 0 < self.height <= 20:
-            raise RuntimeError("雨层顶高应在 0 至 20 km 之间")
         self.rows = {k: [(self.offset(r["start_utc"]), self.offset(r["end_utc"]), r)
                          for r in records] for k, records in hours.items()}
         for k, antenna in self.antennas.items():
@@ -163,11 +141,11 @@ class WeatherPlanner:
     def stamp(self, seconds):
         return _iso(self.start + timedelta(seconds=seconds))
 
-    def block(self, key, a, b, kind, sat=None, rate=None):
+    def block(self, key, a, b, kind, sat=None):
         a, b = max(0, a), min(self.seconds, b)
         if b <= a:
             return
-        attrs = dict(antenna_id=key, satellite_id=sat, kind=kind, rate_mbps=rate)
+        attrs = dict(antenna_id=key, satellite_id=sat, kind=kind)
         if self.blocks and self.blocks[-1]["end_utc"] == self.stamp(a) and all(
                 self.blocks[-1][k] == v for k, v in attrs.items()):
             self.blocks[-1]["end_utc"] = self.stamp(b)
@@ -200,21 +178,13 @@ class WeatherPlanner:
                 for a, b in zip(boundaries, boundaries[1:]):
                     if _overlap(blocked, a, b):
                         continue
-                    rate, loss, margin, elevation = slot.rate_mbps, None, None, None
+                    elevation = None
                     if slot.band == "Ka":
                         elevation = _local_angles_deg(points[a//self.step], ecef, geo)[0]
-                        rate, loss, margin = ka_link(device.ka, row["rain"], elevation,
-                                                     site.altitude_m, self.height)
-                        if rate <= 0:
-                            kind = "rain_missing" if row["rain"] is None else "ka_out"
-                            self.block(device.id, a, b, kind, sat, 0)
-                            continue
-                        if rate < min(device.ka.max_data_rate_mbps, slot.rate_mbps):
-                            self.block(device.id, a, b, "ka_slow", sat, rate)
-                    samples.append((a, b, rate, row, loss, margin, elevation))
-                    if runs and runs[-1][1:] == (a, rate):
+                    samples.append((a, b, row, elevation))
+                    if runs and runs[-1][1] == a:
                         a = runs.pop()[0]
-                    runs.append((a, b, rate))
+                    runs.append((a, b))
         return runs
 
     def generate(self, task):
@@ -237,21 +207,21 @@ class WeatherPlanner:
             return CandidateGeneration(reason=reason)
         runs = [self.profile(task.satellite_id, slot) for slot in slots]
         devices = {s.antenna_id for s in slots}
-        # Handover opportunities include all reliability and rate boundaries,
+        # Handover opportunities include all availability boundaries,
         # the first setup-ready instant after a shutdown, and quarter splits.
         events = {lo, hi}
         for series in runs:
-            events.update(x for a, b, _ in series for x in (a, b) if lo < x < hi)
+            events.update(x for a, b in series for x in (a, b) if lo < x < hi)
         for key in devices:
             events.update(b + self.buffers[key] for _, b in self.stop[key]
                           if lo < b + self.buffers[key] < hi)
         times = sorted(events)
         spans = []
         for a in times[:-1]:
-            rates = {i: rate for i, series in enumerate(runs)
-                     for left, right, rate in series if left <= a < right}
+            available = {i for i, series in enumerate(runs)
+                         for left, right in series if left <= a < right}
             ready = {k for k in devices if not _overlap(self.stop[k], a-self.buffers[k], a)}
-            spans.append((rates, _menu(slots, rates, task), ready))
+            spans.append((available, _menu(slots, available, task), ready))
         starts = set(range(lo, hi-duration+1, 300))
         starts.update(x for t in events for x in (t, t-duration) if lo <= x <= hi-duration)
         pool = []
@@ -261,8 +231,8 @@ class WeatherPlanner:
                            *(t for t in times if start < t < end)})
             routes = [EMPTY]
             for a, b in zip(cuts, cuts[1:]):
-                rates, menu, ready = spans[bisect_right(times, a)-1]
-                routes = _advance(routes, a, b, rates, menu, ready, self.buffers)
+                available, menu, ready = spans[bisect_right(times, a)-1]
+                routes = _advance(routes, a, b, available, menu, ready, self.buffers)
                 if not routes:
                     break
             for route in routes:
@@ -272,14 +242,12 @@ class WeatherPlanner:
             flags = {b["kind"] for b in self.blocks if b["antenna_id"] in devices
                      and b["satellite_id"] in (None, task.satellite_id)
                      and self.offset(b["start_utc"]) < hi and self.offset(b["end_utc"]) > lo}
-            causes = "、".join(LABELS[k] for k in LABELS if k in flags and k != "ka_slow")
+            causes = "、".join(LABELS[k] for k in LABELS if k in flags)
             self.weather_pending.add(task.id)
             return CandidateGeneration(reason=f"未找到连续可行路径（{causes or '准备时间或换站衔接受限'}）")
         if len(pool) > MAX_CANDIDATES:
-            # Keep temporal diversity for conflicts plus both sides of the
-            # volume vs handover trade-off. This is a bounded search.
-            fast = sorted(pool, key=lambda c: (-c.data_gb, c.switch_count, len(c.station_ids)))
-            stable = sorted(pool, key=lambda c: (c.switch_count, len(c.station_ids), -c.data_gb))
+            fast = sorted(pool, key=lambda c: (len(c.station_ids), c.switch_count))
+            stable = sorted(pool, key=lambda c: (c.switch_count, len(c.station_ids)))
             best = {}
             for candidate in fast:
                 best.setdefault(candidate.window_start_s, candidate)
@@ -306,10 +274,10 @@ class WeatherPlanner:
         occupancy = defaultdict(list)
         segments = []
         used = set()
-        for choice, a, b, megabits in route.legs:
+        for choice, a, b in route.legs:
             used.update(choice.slots)
             assignments = _candidate_assignments([slots[i] for i in choice.slots], self.antennas)
-            segments.append(dict(assignments=assignments, duration_s=b-a, rate_mbps=megabits/(b-a)))
+            segments.append(dict(assignments=assignments, duration_s=b-a))
             for k in choice.devices:
                 periods = occupancy[k]
                 if periods and periods[-1][1] == a:
@@ -319,8 +287,7 @@ class WeatherPlanner:
         return Candidate(
             task=task, antenna_ids=sorted(occupancy), station_ids=sorted(route.stations),
             assignments=_candidate_assignments([slots[i] for i in used], self.antennas),
-            rate_mbps=route.megabits/(end-start), duration_s=end-start,
-            data_gb=min(task.data_volume_gb, route.megabits/8000),
+            duration_s=end-start,
             window_start_s=start, window_end_s=end, segments=segments,
             switch_count=route.switches,
             usage=[(k, a, b) for k, periods in occupancy.items() for a, b in periods],
@@ -329,11 +296,10 @@ class WeatherPlanner:
     def attach(self, plan, summary, epsilon):
         plan.update(mode="weather", weather_applied=True, epsilon=epsilon)
         plan["weather"] = {k: v for k, v in summary.items() if k != "stations"}
-        plan["weather"].update(blocks=self.blocks, rain_height_km=self.height)
+        plan["weather"].update(blocks=self.blocks)
         incomplete = any(s["complete_hours"] < len(s["records"]) for s in summary["stations"])
-        plan["weather_note"] = ("已应用阵风保护和 Ka 雨衰约束。" +
-                                ("缺测时段已按频段限制使用。" if incomplete else ""))
-        plan["assumptions"].update(weather="gust interlocks + P.838-3 uniform rain layer",
+        plan["weather_note"] = "已应用阵风保护。" + ("阵风缺测时段限制使用。" if incomplete else "")
+        plan["assumptions"].update(weather="gust interlocks",
                                    mid_task_switch="multiple continuous handovers, bounded search",
                                    station_switch_penalty="station-set changes counted per transition")
         for item in list(plan["errors"]):
@@ -353,21 +319,17 @@ class WeatherPlanner:
 
     def conditions(self, key, lo, hi):
         grouped = []
-        for a, b, rate, row, loss, margin, elevation in self.samples[key]:
+        for a, b, row, elevation in self.samples[key]:
             a, b = max(a, lo), min(b, hi)
             if a >= b:
                 continue
-            if grouped and grouped[-1]["rate_mbps"] == rate and grouped[-1]["hour"] == row["start_utc"]:
+            if grouped and grouped[-1]["hour"] == row["start_utc"]:
                 current = grouped[-1]
                 current["end_utc"] = self.stamp(b)
-                if loss is not None:
-                    current["loss_db"] = max(current["loss_db"], round(loss, 3))
-                    current["margin_db"] = min(current["margin_db"], round(margin, 3))
+                if elevation is not None:
                     current["elevation_deg"] = min(current["elevation_deg"], round(elevation, 2))
             else:
                 grouped.append(dict(band=key[2], start_utc=self.stamp(a), end_utc=self.stamp(b),
                                     hour=row["start_utc"], gust=row["gust"], rain=row["rain"],
-                                    rate_mbps=rate, loss_db=round(loss, 3) if loss is not None else None,
-                                    margin_db=round(margin, 3) if margin is not None else None,
                                     elevation_deg=round(elevation, 2) if elevation is not None else None))
         return grouped

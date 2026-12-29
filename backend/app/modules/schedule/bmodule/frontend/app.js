@@ -18,11 +18,6 @@
     station_outage: '站级故障',
   };
 
-  const ROLE_LABELS = {
-    data: '数传',
-    ttc: '测控',
-    both: '数传 + 测控',
-  };
 
   const BAND_META = {
     KA: { label: 'Ka', badge: 'badge-ka' },
@@ -377,30 +372,6 @@
     }">${escapeHtml(meta.label)}</span>`;
   }
 
-  function roleLines(antenna) {
-    const lines = [];
-    if (antenna.ka) {
-      lines.push(`Ka ${ROLE_LABELS[antenna.ka.role] || antenna.ka.role}`);
-    }
-    if (antenna.s) {
-      lines.push(`S ${ROLE_LABELS[antenna.s.role] || antenna.s.role}`);
-    }
-    return lines.length
-      ? lines.map((line) => `<span class="role-line">${escapeHtml(line)}</span>`).join('')
-      : '<span class="muted">—</span>';
-  }
-
-  function rateLines(antenna) {
-    const lines = [];
-    if (antenna.ka) {
-      lines.push(`Ka ${formatCompact(antenna.ka.max_data_rate_mbps)} Mbps`);
-    }
-    if (antenna.s && Number(antenna.s.max_data_rate_mbps) > 0) {
-      lines.push(`S ${formatCompact(antenna.s.max_data_rate_mbps)} Mbps`);
-    }
-    return lines.length ? lines.join('<br />') : '—';
-  }
-
   function elevationLines(antenna) {
     const lines = [];
     if (antenna.ka) {
@@ -412,18 +383,6 @@
     return lines.length ? lines.join('<br />') : '—';
   }
 
-  function rainLimitCell(antenna) {
-    if (!antenna.ka) {
-      return '<span class="muted">—</span>';
-    }
-    const limit = Number(antenna.ka.clear_sky_margin_db) - Number(antenna.ka.min_remaining_margin_db);
-    return `
-      <span class="capability-lines">
-        余量 ${formatNumber(antenna.ka.clear_sky_margin_db, 1)} dB
-        <small>雨衰上限 ${formatNumber(limit, 1)} dB</small>
-      </span>
-    `;
-  }
 
   function protectionCell(antenna) {
     return `
@@ -477,11 +436,8 @@
             </td>
             <td>
               ${modeBadge(antenna)}
-              ${roleLines(antenna)}
             </td>
-            <td>${rateLines(antenna)}</td>
             <td>${elevationLines(antenna)}</td>
-            <td>${rainLimitCell(antenna)}</td>
             <td>${protectionCell(antenna)}</td>
             <td>${antennaStatusCell(antenna, station)}</td>
             <td>
@@ -506,10 +462,8 @@
           <thead>
             <tr>
               <th>天线</th>
-              <th>频段 / 角色</th>
-              <th>数传速率</th>
+              <th>频段</th>
               <th>最低仰角</th>
-              <th>链路余量</th>
               <th>跟踪 / 风保护</th>
               <th>状态</th>
               <th>操作</th>
@@ -670,26 +624,6 @@
     clearDynamicRowFocus();
   }
 
-  function addRateRow(point = {}) {
-    const container = byId('ka-rate-profile-list');
-    if (!container) {
-      return;
-    }
-    const row = document.createElement('div');
-    row.className = 'dynamic-row rate-row';
-    row.innerHTML = `
-      <input type="number" data-field="margin" step="0.1"
-        placeholder="剩余余量 ≥ dB" aria-label="剩余余量阈值" value="${escapeHtml(
-          point.margin_db ?? '',
-        )}" />
-      <input type="number" data-field="rate" step="1" min="0"
-        placeholder="速率 Mbps" aria-label="速率" value="${escapeHtml(
-          point.rate_mbps ?? '',
-        )}" />
-      <button class="row-remove" type="button" aria-label="删除速率档">×</button>
-    `;
-    container.appendChild(row);
-  }
 
   function outageKindOptions(selected, includeStationOutage) {
     return Object.entries(OUTAGE_KIND_LABELS)
@@ -921,14 +855,6 @@
     }
   }
 
-  function renderRateProfile(profile) {
-    const container = byId('ka-rate-profile-list');
-    if (!container) {
-      return;
-    }
-    container.innerHTML = '';
-    (profile || []).forEach((point) => addRateRow(point));
-  }
 
   function setChecked(id, value) {
     const node = byId(id);
@@ -987,23 +913,14 @@
   function defaultKaConfig() {
     return {
       min_elevation_deg: 10,
-      max_data_rate_mbps: 100,
       frequency_ghz: 20,
       polarization: 'H',
-      clear_sky_margin_db: 8,
-      min_remaining_margin_db: 0,
-      rate_profile: [
-        { margin_db: 5, rate_mbps: 100 },
-        { margin_db: 2, rate_mbps: 70 },
-        { margin_db: 0, rate_mbps: 40 },
-      ],
     };
   }
 
   function defaultSConfig() {
     return {
       min_elevation_deg: 5,
-      max_data_rate_mbps: 0,
     };
   }
 
@@ -1033,19 +950,13 @@
   function fillKaConfig(ka) {
     const config = ka || defaultKaConfig();
     setValue('ka-min-el', config.min_elevation_deg);
-    setValue('ka-max-rate', config.max_data_rate_mbps);
     setValue('ka-freq', config.frequency_ghz);
     setValue('ka-pol', config.polarization);
-    setValue('ka-clear-margin', config.clear_sky_margin_db);
-    setValue('ka-min-remaining', config.min_remaining_margin_db);
-    renderRateProfile(config.rate_profile);
-    updateRainLimitPreview();
   }
 
   function fillSConfig(s) {
     const config = s || defaultSConfig();
     setValue('s-min-el', config.min_elevation_deg);
-    setValue('s-max-rate', config.max_data_rate_mbps);
   }
 
   function syncBandMode() {
@@ -1063,24 +974,8 @@
     if (dualNote) {
       dualNote.hidden = mode !== 'KAS';
     }
-    updateRainLimitPreview();
   }
 
-  function updateRainLimitPreview() {
-    const clear = byId('ka-clear-margin');
-    const min = byId('ka-min-remaining');
-    const output = byId('ka-rain-limit');
-    if (!clear || !min || !output) {
-      return;
-    }
-    const clearValue = clear.value === '' ? NaN : Number(clear.value);
-    const minValue = min.value === '' ? NaN : Number(min.value);
-    if (Number.isFinite(clearValue) && Number.isFinite(minValue)) {
-      output.value = (clearValue - minValue).toFixed(1);
-    } else {
-      output.value = '';
-    }
-  }
 
   function pickCheckedBandMode() {
     const checked = document.querySelector('input[name="band_mode"]:checked');
@@ -1169,7 +1064,7 @@
       setValue('antenna-name', fields.name);
     } else {
       const suggestion = nextAntennaCode(station, mode);
-      const names = { KA: 'Ka 数传天线', S: 'S 测控天线', KAS: 'Ka+S 复合天线' };
+      const names = { KA: 'Ka 天线', S: 'S 测控天线', KAS: 'Ka+S 复合天线' };
       setValue('antenna-code', suggestion.code);
       setValue('antenna-name', `${names[mode]} ${suggestion.index}`);
     }
@@ -1279,25 +1174,6 @@
       .filter(Boolean);
   }
 
-  function collectRateProfile() {
-    const rows = Array.from(document.querySelectorAll('#ka-rate-profile-list .rate-row'));
-    return rows
-      .map((row) => {
-        const margin = row.querySelector('[data-field="margin"]').value.trim();
-        const rate = row.querySelector('[data-field="rate"]').value.trim();
-        if (!margin && !rate) {
-          return null;
-        }
-        if (!margin || !rate) {
-          throw new Error('请补全速率档的余量阈值和速率');
-        }
-        return {
-          margin_db: Number(margin),
-          rate_mbps: Number(rate),
-        };
-      })
-      .filter(Boolean);
-  }
 
   function readStationPayload() {
     return {
@@ -1318,19 +1194,14 @@
   function readKaConfig() {
     return {
       min_elevation_deg: requiredNumber('ka-min-el', 'Ka 最低仰角'),
-      max_data_rate_mbps: requiredNumber('ka-max-rate', 'Ka 晴空数传速率'),
-      frequency_ghz: requiredNumber('ka-freq', 'Ka 雨衰计算频率'),
+      frequency_ghz: requiredNumber('ka-freq', 'Ka 工作频率'),
       polarization: byId('ka-pol').value,
-      clear_sky_margin_db: requiredNumber('ka-clear-margin', 'Ka 晴空链路余量'),
-      min_remaining_margin_db: requiredNumber('ka-min-remaining', 'Ka 最低剩余余量'),
-      rate_profile: collectRateProfile(),
     };
   }
 
   function readSConfig() {
     return {
       min_elevation_deg: requiredNumber('s-min-el', 'S 最低仰角'),
-      max_data_rate_mbps: requiredNumber('s-max-rate', 'S 业务速率'),
     };
   }
 
@@ -1649,7 +1520,6 @@
     byId('add-antenna-outage').addEventListener('click', () =>
       addOutageRow('antenna-outage-list', {}, false),
     );
-    byId('add-ka-rate-row').addEventListener('click', () => addRateRow());
 
     document.addEventListener('click', (event) => {
       const remove = event.target.closest('.row-remove');
@@ -1663,12 +1533,6 @@
 
     document.querySelectorAll('input[name="band_mode"]').forEach((input) => {
       input.addEventListener('change', syncBandMode);
-    });
-    ['ka-clear-margin', 'ka-min-remaining'].forEach((id) => {
-      const node = byId(id);
-      if (node) {
-        node.addEventListener('input', updateRainLimitPreview);
-      }
     });
 
     wireDialogs();

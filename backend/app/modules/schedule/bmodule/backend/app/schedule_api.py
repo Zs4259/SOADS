@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 import logging
-import os
 from time import monotonic
 from datetime import timedelta
 from math import ceil
@@ -29,19 +28,23 @@ logger = logging.getLogger(__name__)
 
 class ScheduleWeights(BaseModel):
     priority: float = Field(default=35.0, ge=0)
-    completion: float = Field(default=25.0, ge=0)
-    data: float = Field(default=20.0, ge=0)
-    station_penalty: float = Field(default=20.0, ge=0)
+    completion: float = Field(default=45.0, ge=0)
+    station_penalty: float = Field(default=20.0, ge=0, allow_inf_nan=False)
     switch_penalty: float = Field(default=50.0, ge=0)
 
 
+Objective = Literal["duration", "shortest", "quality"]
+
+
+def selected_weight_sum(objectives, weights):
+    return sum(getattr(weights, "coverage" if k == "duration" else k) for k in objectives)
+
+
+
 class LinkCoverageWeights(BaseModel):
-    demand: float = Field(default=30.0, ge=0)
-    coverage: float = Field(default=25.0, ge=0)
-    fairness: float = Field(default=10.0, ge=0)
-    quality: float = Field(default=10.0, ge=0)
-    stability: float = Field(default=15.0, ge=0)
-    data: float = Field(default=10.0, ge=0)
+    coverage: float = Field(default=50.0, ge=0, allow_inf_nan=False)
+    shortest: float = Field(default=30.0, ge=0, allow_inf_nan=False)
+    quality: float = Field(default=20.0, ge=0, allow_inf_nan=False)
 
 class RelaySettings(BaseModel):
     max_per_link: int = Field(default=2, ge=0, le=4)
@@ -66,6 +69,7 @@ class ScheduleSolveRequest(BaseModel):
     ] = "weighted_sum"
     weights: ScheduleWeights = Field(default_factory=ScheduleWeights)
     coverage_weights: LinkCoverageWeights = Field(default_factory=LinkCoverageWeights)
+    objectives: list[Objective] = Field(default_factory=lambda: ["duration", "shortest", "quality"], min_length=1, max_length=3)
     epsilon: float = Field(default=0.0, ge=0.0, le=0.5)
     nsga_population: int | None = Field(default=None, ge=6, le=128)
     nsga_generations: int | None = Field(default=None, ge=2, le=200)
@@ -73,8 +77,6 @@ class ScheduleSolveRequest(BaseModel):
     coverage_epsilon: float | None = Field(default=None, ge=0.0, le=0.1)
     min_link_duration_s: int = Field(default=300, ge=60, le=3600)
     max_solver_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
-    quality_enabled: bool = True
-    fairness_enabled: bool = True
     high_elevation_enabled: bool = True
     continuity_enabled: bool = True
     allow_cross_station: bool = True
@@ -93,34 +95,28 @@ class ScheduleSolveRequest(BaseModel):
     def validate_weighted_weights(self) -> "ScheduleSolveRequest":
         if self.coverage_epsilon is None:
             self.coverage_epsilon = 0.0
-        if self.method == "weighted_sum":
+        if len(set(self.objectives)) != len(self.objectives):
+            raise ValueError("优化目标不能重复")
+        if self.method == "weighted_sum" and self.schedule_model == "legacy_task":
             total = (
                 self.weights.priority
                 + self.weights.completion
-                + self.weights.data
                 + self.weights.station_penalty
                 + self.weights.switch_penalty
             )
             if total <= 0:
                 raise ValueError("加权求和的权重之和必须大于 0")
-            coverage_total = (
-                self.coverage_weights.demand
-                + self.coverage_weights.coverage
-                + self.coverage_weights.fairness
-                + self.coverage_weights.quality
-                + self.coverage_weights.stability
-                + self.coverage_weights.data
-            )
-            if coverage_total <= 0:
-                raise ValueError("覆盖模型加权求和的权重之和必须大于 0")
+        if self.method == "weighted_sum" and self.schedule_model == "link_coverage":
+            if selected_weight_sum(self.objectives, self.coverage_weights) <= 0:
+                raise ValueError("已选目标的权重之和必须大于 0")
         return self
 
 
 @router.get("/coverage-rules", summary="日计划连续建链规则")
 def coverage_rules() -> dict:
     return {"single_daily_contact": True, "minimum_duration_s": MIN_DAILY_CONTACT_S,
+        "replan_link_strategy": True, "elevation_objectives": True, "selectable_objectives": True,
             "pareto_duration_layers": True, "partial_service": True, "relay_paths": True,
-            "replan_link_strategy": True,
             "relay_interval": True, "local_interval_replan": True, "daily_interval_supported": True, "daily_interval_hours": [24, 48, 72]}
 
 
@@ -244,7 +240,7 @@ def solve_schedule(
             fingerprint = state_fingerprint(devices, tasks)
             radio_key = (scene_key, scene.get("orbit_source"), fingerprint,
                          payload.high_elevation_enabled, payload.weather_enabled,
-                         os.getenv("SATMODB_RAIN_HEIGHT_KM"), deepcopy(hours))
+                         deepcopy(hours))
             previous, prepared, duration_cache = getattr(app_state, "coverage_radio", (None, None, None))
             radio_hit = previous == radio_key
             if not radio_hit:
@@ -298,9 +294,8 @@ def solve_schedule(
                 random_seed=payload.random_seed,
                 min_link_duration_s=payload.min_link_duration_s,
                 max_solver_seconds=payload.max_solver_seconds,
+                objectives=payload.objectives,
                 weights=payload.coverage_weights.model_dump(),
-                quality_enabled=payload.quality_enabled,
-                fairness_enabled=payload.fairness_enabled,
                 high_elevation_enabled=payload.high_elevation_enabled,
                 continuity_enabled=payload.continuity_enabled,
                 allow_cross_station=payload.allow_cross_station,
@@ -421,9 +416,8 @@ def current_schedule(
         # Chart requests need no Gantt samples or minute-by-minute RF data.
         summary = (plan.get("solver") or {}).get("pareto_summary")
         keys = ("method", "optimization_method", "replan", "start_utc", "hours", "weather_enabled", "weather_applied",
-                "quality_enabled", "fairness_enabled")
-        axes = ("total_coverage_s", "coverage_weighted_quality",
-                "opportunity_permille", "optimization_data_mb")
+                "objectives")
+        axes = ("total_coverage_s", "shortest_coverage_s", "average_elevation_deg", "coverage_weighted_quality")
         return {
             "plan": {**{k: plan.get(k) for k in keys}, "solver": {"pareto_summary": summary}},
             "frontier": [{"metrics": {k: (item.get("metrics") or {}).get(k) for k in axes}}

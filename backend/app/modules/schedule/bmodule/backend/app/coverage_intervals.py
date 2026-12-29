@@ -38,8 +38,6 @@ class DailyIntervals:
         self.availability = availability
         resources = defaultdict(list)
         owner.worst = model.new_constant(1000)
-        if owner.fairness_enabled:
-            owner.fairness = model.new_int_var(0, 1000, "fairness")
         self.continuations = []
         self.bounds = {}
         first = p.minute_day.index(days[0])
@@ -62,7 +60,7 @@ class DailyIntervals:
         # remaining feasibility settings; method and weights are secondary.
         return (owner.hours, owner.min_link_duration_s, owner.min_station_dwell_s,
                 owner.allow_cross_station, owner.max_station_switches_per_satellite_day,
-                owner.fairness_enabled, owner.continuity_enabled)
+                owner.continuity_enabled)
 
     def remember_duration(self, owner, solver):
         if owner.duration_cache is None:
@@ -105,7 +103,6 @@ class DailyIntervals:
         local = copy(owner)
         local.model = cp_model.CpModel()
         local.fixed_reference = conservative or owner.fixed_reference
-        local.fairness = None
         local.coverage_expr = 0
         for name in ("demand", "coverage", "gap", "high_demand", "high_coverage", "high_gap"):
             setattr(local, name, {})
@@ -200,7 +197,7 @@ class DailyIntervals:
         check.parameters.num_search_workers = 1
         status = self.optimize(candidate, check, max(.001, min(.4, owner.deadline - monotonic())))
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-            if not owner.pareto_losses[-1] and (owner.method != "epsilon" or not owner.epsilon):
+            if not owner.flexible and not owner.pareto_losses[-1] and (owner.method != "epsilon" or not owner.epsilon):
                 owner.model.add(owner.coverage_expr >= check.value(owner.coverage_expr))
             owner._set_hint(check)
             return check
@@ -240,9 +237,6 @@ class DailyIntervals:
         owner.coverage[key] = length * step
         owner.gap[key] = 0
         owner.coverage_expr += length * step
-        opportunity = p.mode_opportunity.get(key, 0)
-        if owner.fairness is not None and opportunity:
-            model.add(owner.fairness * opportunity <= length * 1000)
 
         per_band, per_dish, per_site = defaultdict(list), defaultdict(list), defaultdict(list)
         runs = []
@@ -399,8 +393,9 @@ class DailyIntervals:
                 model.add(counted == 0).only_enforce_if(sites[site])
             terms.append(counted)
         owner.high_coverage[key] = sum(terms) * self.step
-        owner.high_gap[key] = 0
-        model.add(owner.high_coverage[key] >= target)
+        gap = model.new_int_var(0, target, "")
+        model.add_max_equality(gap, [0, target - owner.high_coverage[key]])
+        owner.high_gap[key] = gap
 
     def optimize(self, owner, solver, seconds):
         """Reject impossible turns and solve again within the same budget."""
@@ -487,7 +482,6 @@ class DailyIntervals:
             a, b = incumbent.value(start), incumbent.value(end)
             edges[key] = [a, b]
             sat = p.satellite_by_id[key[0]]
-            ka, s = self.band_weights(sat)
             minimum[key] = (max(owner.demand[key], owner.min_link_duration_s,
                                 owner.min_station_dwell_s) + self.step - 1) // self.step
             high_left[key] = -((owner.high_demand[key] + self.step - 1) // self.step)
@@ -496,8 +490,7 @@ class DailyIntervals:
                 threshold = owner.high_elevation_threshold(sat, key[1])
                 high = int(bool(owner.high_demand[key]) and
                            min(v.elevation_deg for v in links) >= threshold)
-                q = sum(round(v.optimization_quality * 1000 * (ka if v.band == "Ka" else s))
-                        for v in links)
+                q = sum(round(v.elevation_deg * 100) for v in links)
                 samples[key, t] = q, high
                 total += q
                 count += 1
@@ -553,7 +546,8 @@ class DailyIntervals:
         witness = incumbent
         layered = owner.pareto_losses[-1] > 0 and owner.epsilon_slack > 0
         large_epsilon = owner.epsilon_slack and (len(self.windows) > 4 or layered)
-        if layered:
+        flexible = owner.flexible
+        if layered or flexible:
             # Retain alternatives at the maximum duration before adding trims.
             probe.add(owner.coverage_expr == incumbent.value(owner.coverage_expr))
         for _ in range(32):
@@ -572,14 +566,20 @@ class DailyIntervals:
             if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                 break
             witness = solver
-        if layered:
+        if layered or flexible:
             self.baseline_complete_times = self.complete_times
             self.complete_times = False  # relaxed endpoint sets are sampled
-        if owner.epsilon_slack and not self.complete_times:
+        if (owner.epsilon_slack or flexible) and not self.complete_times:
             # Projection may spend all its samples shifting one long run by
             # minutes. Include the boundaries of alternative visibility runs.
             for key, (start, end) in self.windows.items():
                 a, b = incumbent.value(start), incumbent.value(end)
+                if flexible:
+                    slack = b - a - (owner.demand[key] + 59) // 60
+                    for delta in {1, 5, 15, slack // 4, slack // 2, slack}:
+                        if 0 < delta <= slack:
+                            domains[start.index].add(a + delta)
+                            domains[end.index].add(b - delta)
                 for left, right in self.run_edges[key]:
                     if not large_epsilon or right <= a or left >= b:
                         domains[start.index].add(left)
@@ -636,16 +636,12 @@ class DailyIntervals:
             sid, day = key
             _, horizon = self.bounds[day]
             start, end = self.windows[key]
-            ka, s = self.band_weights(p.satellite_by_id[sid])
-            weight = ka if band == "Ka" else s
-            quality, data = [0] * horizon, [0] * horizon
+            quality = [0] * horizon
             for t in range(min(domains[start.index]), max(domains[end.index])):
                 opt = p.options.get((sid, aid, band, t))
                 if opt is not None:
-                    quality[t] = round(opt.optimization_quality * 1000 * weight)
-                    data[t] = round(opt.rate_mbps * self.step / 8)
+                    quality[t] = round(opt.elevation_deg * 100)
             owner.quality_expr += score(active, start, end, quality)
-            owner.data_expr += score(active, start, end, data)
 
         if large_epsilon and not layered:
             # Validate edge suggestions with the original dishes and all hard

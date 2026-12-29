@@ -178,7 +178,12 @@ class TaskFields(BaseModel):
     min_service_duration_s: int = Field(default=480, ge=1, le=86400)
     required_ka_count: int = Field(default=2, ge=0, le=8)
     required_s_count: int = Field(default=1, ge=0, le=8)
-    data_volume_gb: float = Field(default=0, ge=0)
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_fields(cls, values):
+        if isinstance(values, dict):
+            return {k:v for k,v in values.items() if k != "data_volume_gb"}
+        return values
     resume_mode: ResumeMode = "continuous"
     allowed_station_ids: list[str] = Field(default_factory=list)
     notes: str = Field(default="", max_length=3000)
@@ -236,7 +241,6 @@ class PlanningSummary(BaseModel):
     task_count: int
     enabled_task_count: int
     p1_task_count: int
-    total_data_volume_gb: float
     satellites_with_tasks: int
     total_daily_min_link_s: int = 0
     enabled_daily_min_link_s: int = 0

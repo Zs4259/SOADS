@@ -7,7 +7,6 @@ from .models import (
     AntennaOut,
     KaConfig,
     PersistedData,
-    RatePoint,
     SConfig,
     StationOut,
     utc_now,
@@ -96,20 +95,11 @@ def make_default_antennas(station: StationOut, timestamp: str | None = None) -> 
 
     ka = KaConfig(
         min_elevation_deg=10.0,
-        max_data_rate_mbps=100.0,
         frequency_ghz=20.0,
         polarization="H",
-        clear_sky_margin_db=8.0,
-        min_remaining_margin_db=0.0,
-        rate_profile=[
-            RatePoint(margin_db=5.0, rate_mbps=100.0),
-            RatePoint(margin_db=2.0, rate_mbps=70.0),
-            RatePoint(margin_db=0.0, rate_mbps=40.0),
-        ],
     )
     s = SConfig(
         min_elevation_deg=5.0,
-        max_data_rate_mbps=0.0,
     )
 
     return [
